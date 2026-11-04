@@ -21,6 +21,7 @@ Sveltia CMS, wired into Astro with **zero hand-written CMS config**. Built for C
 - [Content Loader](#content-loader)
 - [Guides](#guides)
     - [Multi-language (i18n)](#multi-language-i18n)
+    - [Automated translation (i18n-translate)](#automated-translation-i18n-translate)
     - [Read-only mode](#read-only-mode)
     - [Singleton files](#singleton-files)
     - [Other promoted options](#other-promoted-options)
@@ -33,6 +34,23 @@ Sveltia CMS, wired into Astro with **zero hand-written CMS config**. Built for C
 ```bash
 pnpm add astro-sveltia-pages
 ```
+
+> **⚠️ UPGRADING? READ THIS FIRST** — if you use the i18n auto-translation
+> workflow, **every package upgrade requires re-running
+> `pnpm exec astro-sveltia-pages init:i18n` in each site repository.** The three
+> generated files (`.github/workflows/i18n-translate.yml`, `i18n/glossary.md`,
+> `scripts/remap-translations.sh`) are committed snapshots: `pnpm up` does
+> **not** replace them. Upgrading the dependency while running an old workflow
+> makes translations fail silently and is extremely hard to diagnose.
+>
+> - Fix now: `pnpm exec astro-sveltia-pages init:i18n` (auto-upgrades, keeps `*.bak`)
+> - CI gate: `pnpm exec astro-sveltia-pages init:i18n --check`
+> - Since 0.3.6 the generated workflow checks its own template version against
+>   the lockfile **inside CI** and fails with the exact fix command if they
+>   diverge. Since 0.3.5 `astro dev` / `astro build` also print a prominent
+>   warning when stale templates are detected. Pass
+>   `i18nTemplateCheck: "error"` to the integration to fail the build instead,
+>   or `"off"` to silence it.
 
 ## Quick Start
 
@@ -354,6 +372,101 @@ export const collections = {
 - If the CMS config uses `multiple_folders` but you forget to pass `{ locale: "..." }`, the loader throws an explicit error to prevent loading the wrong data.
 - If a specific collection has `i18n: false` in its CMS config, it opts out of localization and loads from the root folder regardless of the global i18n settings.
 
+### Automated translation (i18n-translate)
+
+Once the CMS edits only the English source (see the Sveltia settings below), you can let CI translate every other locale automatically. The package ships a ready-to-use
+[`pelikhan/action-continuous-translation`](https://github.com/pelikhan/action-continuous-translation) workflow (DeepSeek-driven) plus a glossary and a remap helper, and the `init:i18n` command wires them into your repo with zero manual path editing.
+
+1.  From your project root, run:
+
+            ```bash
+            pnpm exec astro-sveltia-pages init:i18n
+            ```
+
+            It auto-detects `sveltia-cms.config.mjs` (override with `--config <path>`), reads
+            `i18n.default_locale`, `i18n.locales` and each collection's `folder`, fills the
+            template placeholders, and writes three files:
+
+            - `.github/workflows/i18n-translate.yml`
+            - `i18n/glossary.md`
+            - `scripts/remap-translations.sh`
+
+            Useful flags:
+
+            - `--content-root <path>` — content root (default `src/content`)
+            - `--default-locale <lang>` — source locale (default `en`)
+            - `--project-name <name>` — used in the glossary heading
+            - `--collections <a,b,c>` — only wire in these collections
+            - `--skip-collections <a,b>` — always exclude these collections
+            - `--force` — overwrite files that already exist
+            - `--check` — verify generated files are current (exits non-zero if stale; use in CI)
+
+            A successful run is **never silent**: it logs one `已写入 …` (or
+            `⬆ 已升级 …`) line per file, then the
+            `i18n 自动翻译已初始化（模板 …，源语言 … → …）` summary and a setup
+            checklist. `--check` prints `✅ i18n 模板均为最新版本 …` (exit 0) or a
+            `STALE i18n TEMPLATES` notice (exit 1). Unknown subcommands now print
+            `Unknown command: <name>` and exit 1; `--help` lists both commands.
+            If a command produces **no output at all**, the CLI never ran. This
+            affected 0.3.6 and earlier under pnpm; upgrade to 0.3.7+, or use
+            `node node_modules/astro-sveltia-pages/dist/cli.mjs init:i18n` as a
+            temporary workaround.
+
+            Generated files carry a version stamp. Re-running `init:i18n` **automatically
+            upgrades** outdated generated files (the previous copy is kept as `*.bak`);
+            the user-editable `i18n/glossary.md` is never auto-overwritten. `--force`
+            overwrites everything.
+
+> ⚠️ **After upgrading `astro-sveltia-pages`, always re-run `init:i18n`.** The three
+> files are generated snapshots committed to your repo — bumping the dependency
+> alone does **not** update them, so the workflow keeps running the old (possibly
+> broken) version. Since 0.3.5 the integration also warns during `astro dev` /
+> `astro build`; since 0.3.6 the workflow itself fails inside CI when its
+> template stamp does not match the installed package. Add
+> `pnpm exec astro-sveltia-pages init:i18n --check` to your CI to catch stale
+> templates at build time (or set `i18nTemplateCheck: "error"`).
+
+2.  Add the GitHub repository secret
+    (**Settings → Secrets and variables → Actions → New repository secret**):
+
+    - `DEEPSEEK_API_KEY` — a DeepSeek API key (`sk-…`) from
+      <https://platform.deepseek.com>. The workflow calls DeepSeek's OpenAI-compatible
+      endpoint `https://api.deepseek.com` with `deepseek-flash` (the old
+      `deepseek-v4-flash` name has been retired).
+
+3.  In your Sveltia CMS config, **every collection you want auto-translated must set**:
+
+    ```js
+    i18n: { save_all_locales: false, initial_locales: ["en"] }
+    ```
+
+    This makes the CMS commit **only** the English source; CI produces the other
+    locales. Also mark untranslatable fields (`slug`, image paths, …) as
+    `i18n: duplicate`, and make sure the backend does **not** set `skip_ci: true`.
+
+4.  ⚠️ **Commit-message rule (critical):** never include a bracketed CI-skip marker such
+    as `[skip ci]` / `[ci skip]` / `skip-checks` in a commit message. On GitHub
+    Actions + Cloudflare Pages that marker skips the entire push's workflow **and**
+    the Cloudflare deployment, so a translation push (or any deploy) would silently
+    not run.
+
+5.  Pushing an English source file (e.g. `src/content/blog/en/my-post.md`) to `main`
+    triggers `i18n-translate`, which translates the change into every target locale,
+    self-checks the output, and commits it back to `main` (`PUBLISH_MODE: "commit"`).
+    Set `PUBLISH_MODE: "pr"` in the generated workflow to require a human merge
+    instead. The English source goes live immediately; all target locales are
+    published together in one follow-up commit. Since 0.3.5 the workflow explicitly
+    **fails** (and opens an issue) when no translations were produced instead of
+    reporting a green run.
+
+> **Incremental & manual backfill:** the workflow caches pelikhan's per-locale
+> translation JSON (`i18n-translations/<lang>.json`) via `actions/cache`, so reruns
+> only re-translate changed nodes. Note that pelikhan regenerates translated files
+> from the English source plus that cache — it does **not** read existing translated
+> markdown, so manual edits to translated files are overwritten on the next run.
+> To bootstrap an already-populated site, run the workflow manually
+> (`workflow_dispatch`) with `force` + a `scope` regex (e.g. `posts`).
+
 ### Read-only mode
 
 Flip the CMS to read-only during deploys, content migrations, or incident mitigation. Editors can still browse and search, but saving and publishing are disabled:
@@ -440,7 +553,7 @@ vp test
 vp pack
 ```
 
-`vp run build:templates` regenerates the deployable function templates (`templates/functions/auth.js` and `templates/edge-functions/auth.js`) from `src/functions`; `vp run build` runs it before packaging.
+`vp run build:templates` regenerates the deployable function templates (`templates/functions/auth.js` and `templates/edge-functions/auth.js`) from `src/functions`, and copies the i18n workflow templates from `templates/i18n/` into `dist/templates/i18n/`; `vp run build` runs it before packaging.
 
 Use `vp run format` to format code and `vp run format:check` to verify formatting. See [Code style](docs/code-style.md) for the formatter profile and unsupported rules.
 

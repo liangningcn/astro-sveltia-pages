@@ -10,6 +10,267 @@ section below.
 
 ---
 
+## 0.3.7
+
+### Fixed
+
+- **CLI exited silently (status 0, no output) under pnpm.** `dist/cli.mjs` guarded
+  its dispatch block with
+  `fileURLToPath(import.meta.url) === process.argv[1]`. pnpm installs packages
+  through a symlink (a junction on Windows), so Node resolves the ESM main module
+  to its real `.pnpm` store path while `process.argv[1]` keeps the
+  `node_modules/<pkg>` shim path. The strict string comparison failed, the whole
+  dispatch block was skipped, and every command — including `init:i18n` —
+  returned immediately with no log, no error and no generated files. The entry
+  check now compares canonical real paths (case-insensitively on Windows), which
+  also covers `..` segments and drive-letter differences.
+- **Unknown subcommands were silently handled as `init`.** They now print
+  `Unknown command: <name>`, list the available commands and exit 1. Added
+  `--help` / `-h` usage output; `init:i18n` (and `init --i18n`) is documented as
+  a first-class command. This satisfies the "never fail silently" requirement
+  independently of the symlink bug.
+- README (EN / zh-CN) now documents the expected output of a successful
+  `init:i18n` run, of `--check`, and the "no output means the CLI never ran"
+  diagnostic.
+- Regression tests spawn the built CLI through a symlinked `dist` path and assert
+  it is no longer silent.
+
+### Migration
+
+- **Re-run `pnpm exec astro-sveltia-pages init:i18n` after upgrading to 0.3.7.**
+  `I18N_TEMPLATE_VERSION` follows the package version, so the three generated
+  files committed by 0.3.6 consumers are now stamped `0.3.6` and
+  `init:i18n --check` reports them as stale. The workflow content itself is
+  unchanged; this is the standard post-upgrade step.
+- Consumers still on 0.3.6 who hit the silent exit can work around it with
+  `node node_modules/astro-sveltia-pages/dist/cli.mjs init:i18n`. Note that
+  `Already up to date` printed around a `pnpm exec` call comes from pnpm's
+  dependency check, not from the CLI.
+
+---
+
+## 0.3.6
+
+Bug-fix release for the _upgrade detection_ introduced in 0.3.5. A real CI log
+from a consumer repository (`nextcharm`, run `42170827866`, 2026-11-06) showed
+that a site can install 0.3.5 and still run the committed **0.3.4** workflow
+snapshot. The resulting failure was indistinguishable from an API-key problem.
+
+### Diagnosis (from the supplied logs)
+
+- `detect` found 1 English source and produced 1 shard.
+- `translate` passed `src/content/blog/en/<slug>.md` straight to
+  `pelikhan/action-continuous-translation@v0.2.11`. That action filters out any
+  path containing a two-letter locale directory (`/\/[a-z]{2,2}(-[a-zA-Z]{2,3})?\//`),
+  so it logged `No files or not matching languages selected.` and
+  `genaiscript: cancelled` (exit code 0).
+- `remap` moved 0 files, the self-check saw no translation changes and skipped
+  the commit, then the host-side `mkdir -p .genaiscript/cache` failed with
+  `mkdir: Permission denied` because the Docker action created that directory as
+  root. `publish` found no batch branch and opened an issue that only suggested
+  checking `DEEPSEEK_API_KEY`, rate limits and the self-check.
+- None of the 0.3.5 steps were present (no `Verify i18n template version`, no
+  staging, no `Verify translations were produced`, no ownership reclaim, no
+  publish-side failure gate). **Root cause: upgrading the npm dependency does not
+  replace the committed workflow snapshot.** 0.3.5 only detected this on channels
+  the user has to invoke locally (`astro dev` / `astro build`, `init:i18n --check`)
+  — a CMS-driven content push never runs either of them.
+
+### Fixed
+
+- **CI-side stale-template gate.** The generated workflow now carries a
+  `TEMPLATE_VERSION` env value and a `Verify i18n template version` step in
+  `detect`. It resolves the actually installed package version from
+  `pnpm-lock.yaml` / `package-lock.json` / `yarn.lock`, then
+  `node_modules/astro-sveltia-pages/package.json`, then `package.json`, and fails
+  immediately with an `::error::` plus the exact fix command when it does not
+  match the workflow's template stamp. A bare `^0.3.x` range falls back to a
+  non-fatal `major.minor` comparison so it cannot produce false positives.
+- **Actionable failure issue.** The automatic issue now prints the template
+  version and names the two symptoms from the stale-workflow log, so the next
+  failure points at the snapshot rather than at the API credentials.
+- **`init:i18n --check` no longer fails on repositories that never enabled
+  i18n.** `inspectI18nTemplates` reports `outdated: true` when all three files
+  are missing; the build-time check already guards on `status.enabled`, but the
+  CLI gate did not, so it was unusable as a blanket CI check.
+- **Per-shard translation cache.** The `actions/cache` key and `restore-keys`
+  prefix now include `${{ matrix.i }}`. Previously all parallel shards restored
+  the same cache and each saved a cache containing only its own translation
+  records, so the next run recovered just one shard's incremental state and
+  re-translated the rest.
+- `check:templates` and the template tests guard all of the above, plus the
+  0.3.5 invariants.
+
+### Migration (from 0.3.5)
+
+- **Re-run `pnpm exec astro-sveltia-pages init:i18n` in every consumer repository
+  and commit the three regenerated files.** This is mandatory — the log above
+  proves that a dependency bump alone leaves the broken workflow in place. From
+  0.3.6 onwards, forgetting this step fails the next translation run with an
+  explicit version mismatch instead of a silent zero-translation run.
+- No CMS config or secret changes are required.
+
+---
+
+## 0.3.5
+
+Critical fix release for the shipped i18n translation workflow. 0.3.4 shipped a
+workaround for the upstream file filter but it was never validated in a real CI
+run; several defects meant that even a freshly generated workflow could produce
+zero translations.
+
+### Fixed
+
+- **Hidden staging directory.** The staging directory used by the workflow was
+  `.i18n-staging` (dot-prefixed). GenAIScript's file glob ignores dot directories,
+  so `pelikhan/action-continuous-translation` received no files and aborted with
+  `No files or not matching languages selected.` The generated workflow now uses
+  a plain `i18n-staging/` directory, plus a pre-flight check that rejects any
+  staged path containing a two-letter locale segment or a `.{lang}.md` suffix.
+- **Docker root ownership.** The translation action runs as root and creates
+  `.genaiscript/`; the following `mkdir -p .genaiscript/cache` step failed with
+  `mkdir: Permission denied`, failing the whole translate job. Ownership of all
+  generated directories is now reclaimed with `sudo chown` and cleanup uses a
+  `sudo` fallback. No host-side `mkdir` remains.
+- **Silent green runs.** `genaiscript: cancelled` exits 0, so a run with zero
+  translations previously finished successfully. A `Verify translations were
+produced` step now asserts that every (source file × target language) output
+  exists and is non-empty, and a `Fail when no translations were published` gate
+  fails the publish job. Failures still open an issue, now with an actionable
+  checklist.
+- **`remap-translations.sh` used `git mv` on untracked staging files**, which
+  fails with `not under version control`. It now uses plain `mv` (the workflow's
+  `git add -A` picks the files up), excludes English sources via a `.sources`
+  manifest, validates languages against `TARGET_LANGS` instead of a loose regex,
+  and fails when nothing was mapped.
+- **Wrong translation cache path.** The cache restored `.genaiscript/cache`,
+  while pelikhan writes its incremental caches to `<translations_dir>/<lang>.json`.
+  The workflow now sets `translations_dir: i18n-translations` explicitly and
+  caches that directory.
+- **Unpinned upstream action / retired model.** `pelikhan/...@v0` is now pinned
+  to `@v0.2.11`; `filename_template` is set explicitly so remap cannot drift.
+  The model id is now `deepseek-flash` (`deepseek-v4-flash` has been retired by
+  DeepSeek).
+- **`init:i18n` locale parsing.** The object-form regex `/locale:/` also matched
+  the tail of `default_locale: "en"`, so an array-form `locales: ["en","fr"]`
+  resolved to just `["en"]` and the command aborted with "no target languages".
+  Both the CLI and the workflow validator now require a token boundary and match
+  only the standalone `locales:` key.
+- **The generated workflow's detect step** read frontmatter of deleted files
+  without checking existence, which could crash `sh()` on a removal-only push.
+  It now guards with `fs.existsSync`.
+- **Pre-seeded staging files defeated the failure gate.** The staging step copied
+  existing translations into the staging directory. pelikhan never reads target
+  markdown (its incremental state lives in `translations_dir/<lang>.json`), so
+  those copies made `Verify translations were produced` pass even on a run that
+  produced nothing — reintroducing the silent green run. Staging now contains only
+  English sources.
+- **Locale codes with uppercase region segments.** pelikhan renders `{{lang}}`
+  with `to.toLowerCase()`, so `zh-CN` produces `{slug}.zh-cn.md`. Verification and
+  `remap-translations.sh` compared against the raw `TARGET_LANGS` string and could
+  not find those files. Both now normalize case for matching, and remap maps the
+  lowercased code back to the exact locale string from the Sveltia config when
+  writing into `multiple_folders` directories.
+
+### Added
+
+- **Generated-file version stamping and upgrade detection.** All three generated
+  files carry an `astro-sveltia-pages i18n template vX.Y.Z` marker. Re-running
+  `init:i18n` now automatically upgrades outdated generated files (backing the
+  previous copy up as `*.bak`) instead of silently skipping them; the
+  user-editable `i18n/glossary.md` is never auto-overwritten. This fixes the
+  root cause of "I upgraded the package but translation is still broken": the
+  generated workflow in the consumer repo is a committed snapshot and a
+  dependency bump never updates it.
+- **`init:i18n --check`** — a CI-friendly guard that exits non-zero when any
+  generated file is missing or older than the current package.
+- `check:templates` now asserts the presence of every 0.3.5 workflow fix and
+  rejects known-broken 0.3.4 constructs (hidden staging dir, retired model id,
+  host-side `.genaiscript` mkdir).
+- **Build-time upgrade warning.** `astro dev` / `astro build` now compare the
+  installed package version with the stamps on the three committed i18n files
+  and print a prominent upgrade notice when they are stale. This is exactly
+  what a user runs right after `pnpm up`, so the notice reaches people who never
+  open the README. New option `i18nTemplateCheck: "warn" | "error" | "off"`
+  (default `warn`); `"error"` fails the build and doubles as a CI gate. The
+  check stays silent when i18n was never initialised.
+- **Self-reporting workflow.** Every run logs the template version it was
+  generated from (`Report i18n template version`), so a stale workflow is
+  obvious in the Actions log. `init:i18n --check` now renders the same canonical
+  notice with the exact fix command instead of a generic error.
+- **pnpm-first commands.** All user-facing examples, generated file headers and
+  CLI output use `pnpm exec astro-sveltia-pages ...`.
+
+### Migration (from 0.3.4)
+
+- **Re-run `pnpm exec astro-sveltia-pages init:i18n` in every consumer repository.**
+  This is mandatory: upgrading the dependency alone does not replace the
+  committed `.github/workflows/i18n-translate.yml`, `i18n/glossary.md` or
+  `scripts/remap-translations.sh`. The command detects the old files, upgrades
+  them and leaves `*.bak` backups for review (delete them or add to
+  `.gitignore`).
+- Optionally add `pnpm exec astro-sveltia-pages init:i18n --check` to CI so a future
+  dependency upgrade cannot leave stale templates unnoticed.
+- No CMS config changes are required. Commit messages must still avoid
+  bracketed CI-skip markers (`[skip ci]` etc.).
+
+---
+
+## 0.3.4
+
+### Added
+
+- Productized the i18n auto-translation workflow so consumers no longer copy files
+  by hand. The three artifacts (`.github/workflows/i18n-translate.yml`,
+  `i18n/glossary.md`, `scripts/remap-translations.sh`) are now shipped as templates
+  under `templates/i18n/` and copied into `dist/templates/i18n/` by
+  `vp run build:templates`, so they are included in the npm tarball.
+- Added the `init:i18n` CLI command (also `init --i18n`). It reads the consumer's
+  Sveltia CMS config (`sveltia-cms.config.mjs` by default; override with
+  `--config`), extracts `i18n.default_locale`, `i18n.locales` (both
+  `["en","fr"]` and `[{locale:"en"}]` forms) and each collection's `folder`,
+  auto-fills the template placeholders (`__CONTENT_ROOT__`, `__COLLECTION_EN_PATH__`,
+  `__TARGET_LANGS__`, `__CONFIG_FILE__`, `__SKIP_COLLECTIONS__`, `__I18N_STRUCTURE__`,
+  `__PROJECT_NAME__`), and writes the three files. Existing files are skipped unless
+  `--force` is passed, and the command prints the required `DEEPSEEK_API_KEY` secret
+  and the mandatory Sveltia CMS settings.
+- Worked around a `pelikhan/action-continuous-translation` compatibility bug in the
+  shipped workflow: the action silently drops any file whose path contains a
+  two-letter language directory (e.g. `/en/`) or a `.{lang}.` filename suffix, so
+  Sveltia's `multiple_folders` English sources were being filtered out ("No files or
+  not matching languages selected"). The workflow now stages English sources into a
+  flat `.i18n-staging/` directory (no `/xx/` segment) before translation, seeds
+  existing translations for incremental reuse, and remaps results back to the
+  `multiple_folders` layout via `remap-translations.sh`.
+- Documented the hard requirement that commit messages must never contain bracketed
+  CI-skip markers (`[skip ci]`, `[ci skip]`, etc.): on GitHub Actions + Cloudflare
+  Pages such a marker skips the entire push's workflow **and** the CF deployment.
+
+### Changed
+
+- `check:templates` now validates that each i18n template still carries its required
+  placeholders before the package is built.
+
+---
+
+## 0.3.3
+
+Maintenance release that bundled the i18n translation-workflow hardening that
+followed 0.3.2 and pinned the correct DeepSeek model alias:
+
+- Pinned `model_alias: "translation: openai:deepseek-v4-flash"` and documented the
+  `DEEPSEEK_API_KEY` secret and the DeepSeek OpenAI-compatible endpoint.
+- Change detection now skips draft entries (`draft: true`) and template files, and
+  preserves existing human-edited translations (only updating segments whose English
+  source changed).
+- Added a CMS-toggleable `autoTranslate` field and a `workflow_dispatch` `scope` input
+  for batched, incremental bootstrap of existing (pre-populated) sites.
+- Hardened the publish flow: `.genaiscript/cache` restore, failure alerting via
+  auto-created issues, single-source-of-truth locale validation, `authors` excluded
+  from translation, and `force-with-lease` push retries.
+
+---
+
 ## 0.3.2
 
 ### Added

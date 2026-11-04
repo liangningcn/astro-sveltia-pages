@@ -8,6 +8,173 @@ English documentation: [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
+## 0.3.7
+
+### 修复
+
+- **pnpm 环境下 CLI 静默退出（退出码 0、无任何输出）。** `dist/cli.mjs` 用
+  `fileURLToPath(import.meta.url) === process.argv[1]` 判断是否为主入口。pnpm
+  通过符号链接（Windows 上是 junction）安装包，Node 会把 ESM 主模块解析到
+  `.pnpm` store 里的真实路径，而 `process.argv[1]` 保留
+  `node_modules/<pkg>` 的 shim 路径。严格字符串比较失败后，整个分发逻辑被跳过，
+  所有命令（包括 `init:i18n`）都立即返回：没有日志、没有报错、没有生成文件。
+  现在改为比较规范化后的真实路径（Windows 下忽略大小写），同时兼容 `..` 路径段
+  与盘符差异。
+- **未知子命令之前会被静默当作 `init` 执行。** 现在会输出
+  `Unknown command: <name>`、列出可用命令并以退出码 1 结束。新增 `--help` / `-h`
+  用法输出，`init:i18n`（及 `init --i18n`）作为正式命令列出。即使没有符号链接
+  问题，CLI 也不再"静默失败"。
+- README（中 / 英）补充 `init:i18n` 成功执行与 `--check` 的预期输出，以及
+  「完全没有输出 = CLI 根本没执行」的排查提示。
+- 新增回归测试：通过符号链接路径启动构建产物，断言 CLI 不再静默。
+
+### 迁移
+
+- **升级到 0.3.7 后请重跑 `pnpm exec astro-sveltia-pages init:i18n`。**
+  `I18N_TEMPLATE_VERSION` 跟随包版本，0.3.6 用户仓库里提交的三份生成文件标记为
+  `0.3.6`，`init:i18n --check` 会判定为过期。workflow 内容本身未变，这是每次
+  升级后的标准步骤。
+- 仍停留在 0.3.6 且遇到静默退出的用户，可用
+  `node node_modules/astro-sveltia-pages/dist/cli.mjs init:i18n` 绕过。
+  `pnpm exec` 附近打印的 `Already up to date` 来自 pnpm 的依赖检查，不是 CLI 的
+  输出，也不代表 CLI 被跳过。
+
+---
+
+## 0.3.6
+
+修复 0.3.5 引入的「升级检测」缺陷。消费方仓库（`nextcharm`，运行
+`42170827866`，2026-11-06）的真实 CI 日志显示：包已经装到 0.3.5，仓库里提交的
+却仍是 **0.3.4 的 workflow 快照**，失败表现和 API Key 出问题几乎无法区分。
+
+### 日志诊断
+
+- `detect` 检出 1 个英文源、切成 1 片。
+- `translate` 把 `src/content/blog/en/<slug>.md` 直接传给
+  `pelikhan/action-continuous-translation@v0.2.11`。该 Action 会过滤路径中含
+  两位语言码目录的文件（`/\/[a-z]{2,2}(-[a-zA-Z]{2,3})?\//`），于是打印
+  `No files or not matching languages selected.`，`genaiscript: cancelled`
+  但退出码为 0。
+- `remap` 移动 0 个文件，自检发现「本分片无译文变动」跳过提交；紧接着宿主侧
+  `mkdir -p .genaiscript/cache` 因 Docker 以 root 创建了该目录而报
+  `mkdir: Permission denied`，translate job 失败。`publish` 找不到 batch 分支，
+  自动建的 issue 只提示检查 `DEEPSEEK_API_KEY`、限流和译文自检。
+- 日志里没有 0.3.5 模板的任何一个步骤（版本自检、暂存、译文完整性校验、
+  归属权收回、publish 失败闸门）。**根因：升级 npm 依赖不会替换已提交的
+  workflow 快照。** 0.3.5 的过期检测全部依赖用户主动在本地执行
+  （`astro dev` / `astro build`、`init:i18n --check`），而 CMS 直接 push 内容时
+  这两条通道都不会被触发。
+
+### 修复
+
+- **CI 内版本闸门。** 生成的 workflow 新增 `TEMPLATE_VERSION` 环境变量与
+  `Verify i18n template version` 步骤：依次从 `pnpm-lock.yaml` /
+  `package-lock.json` / `yarn.lock`、`node_modules/astro-sveltia-pages/package.json`、
+  `package.json` 解析实际安装的包版本，与模板版本不一致时立即 `::error::`
+  终止并给出可复制的修复命令；只拿到 `^0.3.x` 这类范围声明时退化为
+  `major.minor` 宽松比对并给出警告，避免误报。
+- **失败 issue 可定位。** 自动创建的 issue 现在打印模板版本，并列出上述两个
+  典型症状，把排查方向指向 workflow 快照而不是 API 凭证。
+- **`init:i18n --check` 不再误伤未启用 i18n 的仓库。**
+  `inspectI18nTemplates` 在三份文件全缺失时返回 `outdated: true`，构建期检查
+  已用 `status.enabled` 正确跳过，但 CLI 门禁没有，导致任何没用过 i18n 的仓库
+  加这条 CI 检查都会失败。
+- **翻译缓存按分片隔离。** `actions/cache` 的 key 与 `restore-keys` 前缀都加入
+  `${{ matrix.i }}`。旧写法让并行分片恢复同一份旧缓存、又各自保存只含本分片
+  记录的缓存，下一次运行只能恢复其中一份，其余分片增量状态丢失、被重复翻译。
+- `check:templates` 与模板测试新增上述全部回归守护，0.3.5 的守护项保持。
+
+### 迁移（从 0.3.5）
+
+- **在每个消费方仓库重跑 `pnpm exec astro-sveltia-pages init:i18n` 并提交重新
+  生成的三个文件，这是必须步骤。** 上面的日志证明只升级依赖会继续跑坏掉的
+  workflow。从 0.3.6 起，忘记这一步会在下一次翻译时以「版本不一致」明确失败，
+  不再出现全绿但零译文。
+- CMS 配置与 Secret 无需改动。
+
+---
+
+## 0.3.5
+
+内置 i18n 翻译工作流的紧急修复版本。0.3.4 虽然加入了绕过上游文件过滤的暂存方案，但从未在真实 CI 中验证过；多项缺陷导致**即使重新生成工作流也可能一篇译文都产不出来**。
+
+### 修复
+
+- **暂存目录是隐藏目录。** 0.3.4 使用 `.i18n-staging`（以点开头）。GenAIScript 的文件 glob 默认忽略点目录，导致 `pelikhan/action-continuous-translation` 拿不到任何文件，报 `No files or not matching languages selected.`。现改为普通目录 `i18n-staging/`，并在翻译前增加自检：暂存路径若含两位语言码目录段或 `.{lang}.md` 文件名后缀，直接报错。
+- **Docker root 权限。** 翻译 Action 以 root 运行并创建 `.genaiscript/`，随后的 `mkdir -p .genaiscript/cache` 报 `mkdir: Permission denied`，直接让 translate job 失败。现在用 `sudo chown` 收回所有生成目录的归属权，清理步骤带 `sudo` 兜底，宿主侧不再执行任何 `mkdir`。
+- **"全绿但零译文"的静默失败。** `genaiscript: cancelled` 退出码为 0，此前整条流水线会显示成功。新增 `Verify translations were produced` 步骤，逐个断言（源文件 × 目标语言）译文存在且非空；`Fail when no translations were published` 闸门会让 publish job 显式失败。失败仍自动建 issue，并附带可操作的排查清单。
+- **`remap-translations.sh` 对未跟踪的暂存文件使用 `git mv`**，会报 `not under version control`。现改为普通 `mv`（由工作流的 `git add -A` 负责纳入版本控制），通过 `.sources` 清单排除英文源，用 `TARGET_LANGS` 白名单而非宽松正则校验语言，并在零映射时失败。
+- **翻译缓存路径错误。** 旧模板缓存 `.genaiscript/cache`，而 pelikhan 的增量缓存实际写在 `<translations_dir>/<lang>.json`。现显式设置 `translations_dir: i18n-translations` 并缓存该目录。
+- **上游 Action 未固定 / 模型已退役。** `pelikhan/...@v0` 固定为 `@v0.2.11`；显式设置 `filename_template`，避免 remap 与上游默认值漂移。模型 id 改为 `deepseek-flash`（DeepSeek 已让 `deepseek-v4-flash` 退役）。
+- **`init:i18n` 语言解析错误。** 对象形式的正则 `/locale:/` 会误匹配 `default_locale: "en"` 的尾部，导致数组形式 `locales: ["en","fr"]` 只解析出 `["en"]`，命令报错"没有可翻译的目标语言"。CLI 与工作流校验脚本现都要求词边界，且只匹配独立的 `locales:` 键。
+- **生成工作流的 detect 步骤**在读取 frontmatter 前未确认文件存在，遇到"仅删除文件"的 push 会因 `sh()` 报错而崩溃。现补上 `fs.existsSync` 守卫。
+- **预拷已有译文会让失败闸门失效。** 暂存步骤原本会把已有译文复制进暂存目录；但 pelikhan 从不读取目标译文 Markdown（增量状态在 `translations_dir/<lang>.json` 里），这些旧文件会让 `Verify translations were produced` 在"本次一篇都没产出"时依然通过，重新制造静默成功。现在暂存目录只放英文源。
+- **带大写区域码的语言码。** pelikhan 用 `to.toLowerCase()` 渲染 `{{lang}}`，所以 `zh-CN` 实际产出 `{slug}.zh-cn.md`；而校验与 `remap-translations.sh` 用的是 `TARGET_LANGS` 原始大小写，会找不到文件。现在两处比对统一转小写，remap 在写入 `multiple_folders` 目录时再把语言码映射回 Sveltia 配置里的原始写法。
+
+### 新增
+
+- **生成文件版本标记与升级检测。** 三份生成文件都带 `astro-sveltia-pages i18n template vX.Y.Z` 标记。重跑 `init:i18n` 会**自动升级**过期的生成文件（旧文件备份为 `*.bak`），而不是静默跳过；供用户编辑的 `i18n/glossary.md` 永不自动覆盖。这修复了"包升级了但翻译还是坏"的根本原因——消费方仓库里的 workflow 是提交进 git 的生成快照，升级依赖不会替换它。
+- **`init:i18n --check`** — CI 门禁：任一生成文件缺失或过期即以非零码退出。
+- `check:templates` 现在断言 0.3.5 的所有修复点仍在，并拒绝已知的 0.3.4 破坏性写法（隐藏暂存目录、退役模型 id、宿主侧 `.genaiscript` mkdir）。
+- **构建时升级告警。** `astro dev` / `astro build` 会比对已安装包的版本与三份已提交 i18n 文件的版本标记，过期时打印醒目提示。这正是 `pnpm up` 之后使用者必然会执行的命令，提示不再只躺在 README 里。新增集成选项 `i18nTemplateCheck: "warn" | "error" | "off"`（默认 `warn`），`"error"` 可直接让构建失败、兼作 CI 门禁；未启用 i18n 时完全静默。
+- **工作流自报版本。** 每次运行都会打印本文件由哪个模板版本生成（`Report i18n template version`），Actions 日志里一眼就能看出是否还在跑旧版。`init:i18n --check` 现在输出同一份标准提示与确切的修复命令，不再是笼统报错。
+- **统一使用 pnpm 命令。** 所有面向使用者的示例、生成文件头注释与 CLI 输出统一为 `pnpm exec astro-sveltia-pages ...`。
+
+### 迁移（从 0.3.4）
+
+- **在每一个消费方仓库重跑 `pnpm exec astro-sveltia-pages init:i18n`，这是必须步骤。** 只升级依赖不会替换已提交的 `.github/workflows/i18n-translate.yml`、`i18n/glossary.md`、`scripts/remap-translations.sh`。该命令会检测旧文件、自动升级，并保留 `*.bak` 备份供核对（确认无误后删除或加入 `.gitignore`）。
+- 可选：在 CI 中加入 `pnpm exec astro-sveltia-pages init:i18n --check`，防止今后再出现"包升级了、模板没跟上"。
+- CMS 配置无需改动。提交信息仍须避免方括号包裹的 CI 跳过标记（`[skip ci]` 等）。
+
+---
+
+## 0.3.4
+
+### 新增
+
+- 将 i18n 自动翻译工作流产品化，消费方不再需要手工复制文件。三份产物
+  （`.github/workflows/i18n-translate.yml`、`i18n/glossary.md`、
+  `scripts/remap-translations.sh`）现作为模板存放于 `templates/i18n/`，并由
+  `vp run build:templates` 复制到 `dist/templates/i18n/`，从而随 npm 包一起发布。
+- 新增 `init:i18n` CLI 命令（亦可写作 `init --i18n`）。它会读取消费方的 Sveltia CMS
+  配置（默认 `sveltia-cms.config.mjs`，可用 `--config` 覆盖），提取
+  `i18n.default_locale`、`i18n.locales`（同时支持 `["en","fr"]` 与
+  `[{locale:"en"}]` 两种写法）以及各集合的 `folder`，自动填充模板占位符
+  （`__CONTENT_ROOT__`、`__COLLECTION_EN_PATH__`、`__TARGET_LANGS__`、
+  `__CONFIG_FILE__`、`__SKIP_COLLECTIONS__`、`__I18N_STRUCTURE__`、
+  `__PROJECT_NAME__`），并写出三份文件。已存在文件默认跳过，除非传入 `--force`；命令还会打印所需的
+  `DEEPSEEK_API_KEY` Secret 与强制的 Sveltia CMS 配置要求。
+- 修复了内置工作流中 `pelikhan/action-continuous-translation` 的兼容性 bug：该 Action
+  会静默丢弃路径中含两位语言目录（如 `/en/`）或文件名带 `.{lang}.` 后缀的文件，导致
+  Sveltia `multiple_folders` 的英文源被过滤掉（“No files or not matching languages
+  selected”）。工作流现改为在翻译前把英文源暂存到扁平的 `.i18n-staging/` 目录（无
+  `/xx/` 语言段），并植入已有译文以支持增量复用，再由 `remap-translations.sh` 回写为
+  `multiple_folders` 结构。
+- 文档新增硬性要求：提交信息中绝不出现方括号包裹的 CI 跳过标记（`[skip ci]`、`[ci skip]`
+  等）。在 GitHub Actions + Cloudflare Pages 上，此类标记会跳过整次 push 的工作流
+  **以及** Cloudflare 部署。
+
+### 变更
+
+- `check:templates` 现会在打包前校验每个 i18n 模板仍包含所需的占位符。
+
+---
+
+## 0.3.3
+
+维护版本，整合了 0.3.2 之后对 i18n 翻译工作流的加固，并钉定正确的 DeepSeek 模型别名：
+
+- 钉定 `model_alias: "translation: openai:deepseek-v4-flash"`，并补充了 `DEEPSEEK_API_KEY`
+  Secret 与 DeepSeek OpenAI 兼容端点的文档。
+- 变更检测现在会跳过草稿条目（`draft: true`）与模板文件，并保留人工润色的已有译文
+  （仅更新英文源发生变动的段落）。
+- 新增可在 CMS 内开关的 `autoTranslate` 字段，以及 `workflow_dispatch` 的 `scope` 输入，
+  用于对存量站点分批、增量地引导翻译。
+- 加固发布流程：恢复 `.genaiscript/cache` 缓存、失败时自动建 issue 告警、语言单一来源
+  校验、翻译排除 `authors` 集合，以及 `force-with-lease` 推送重试。
+
+---
+
 ## 0.3.2
 
 ### 新增
