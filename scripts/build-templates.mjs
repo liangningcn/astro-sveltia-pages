@@ -125,7 +125,22 @@ async function buildI18nTemplates() {
             "__TEMPLATE_VERSION__",
             "TEMPLATE_VERSION:",
             "__CONTENT_ROOT__",
-            "__COLLECTION_EN_PATH__",
+            "__CONTENT_ROOT__/**/en/**",
+            "autoTranslate: true",
+            "OVERWRITE_MODE",
+            // 0.4.1: the Docker action only reads unprefixed / GENAISCRIPT_*
+            // variables. Dropping these silently reverts the engine to
+            // github:openai/gpt-4o and produces zero translations.
+            "TRANSLATION_MODEL",
+            "OPENAI_API_BASE:",
+            "GENAISCRIPT_MODEL_TRANSLATION",
+            "Preflight translation credentials",
+            // 0.4.2: a single language whose model echoes ┌T000┐ markers must
+            // not discard every other language's finished translation.
+            "MANDATORY OUTPUT FORMAT",
+            "Retry missing languages once",
+            "Verify destination layout",
+            "ALLOW_PARTIAL_TRANSLATIONS",
             "__TARGET_LANGS__",
             "__CONFIG_FILE__",
         ],
@@ -167,14 +182,59 @@ async function buildI18nTemplates() {
     const invariants = [
         ['STAGING_DIR: "i18n-staging"', "non-hidden staging dir (glob skips dot dirs)"],
         ["pelikhan/action-continuous-translation@v0.2.11", "pinned action version"],
-        ["openai:deepseek-flash", "current DeepSeek model id"],
+        [
+            'TRANSLATION_MODEL: "deepseek-flash"',
+            "current DeepSeek model id (single source of truth)",
+        ],
+        [
+            "openai:${{ env.TRANSLATION_MODEL }}",
+            "GenAIScript model alias derived from TRANSLATION_MODEL",
+        ],
         ["Reclaim ownership of Docker-generated files", "Docker root permission fix"],
         ["Verify translations were produced", "zero-translation failure gate"],
+        [
+            "Install translation verifier",
+            "shared soft/hard verification script (0.4.2)",
+        ],
+        [
+            "Retry missing languages once",
+            "clean-cache retry for flaky per-language output format (0.4.2)",
+        ],
+        [
+            "Verify destination layout",
+            "translations must land in <collection>/<lang>/ (0.4.2)",
+        ],
+        [
+            "源文件已删除/重命名",
+            "deleted EN paths must be filtered before staging (0.4.3)",
+        ],
+        [
+            "const firstPush = before !== '' && /^0+$/.test(before);",
+            "first-push (all-zero before sha) fallback (0.4.3)",
+        ],
+        [
+            "actions/cache/restore@v4",
+            "restore/save split so a failed publish keeps the cache (0.4.4)",
+        ],
+        ["actions/cache/save@v4", "explicit always() cache save (0.4.4)"],
+        [
+            'git rev-parse --verify "refs/remotes/origin/$BR"',
+            "branch-exists check before rebasing (0.4.4)",
+        ],
+        ['git push -u origin "$BR"', "first push of a brand-new batch branch (0.4.4)"],
         ["Fail when translation did not succeed", "publish-side failure gate"],
         ["filename_template:", "explicit translation filename template"],
         [
             "tr '[:upper:]' '[:lower:]'",
             "pelikhan lowercases {{lang}} in output filenames",
+        ],
+        [
+            "const localesBlock = s =>",
+            "CI validator parses only the locales: [...] block, not CMS UI locale",
+        ],
+        [
+            "if (!locs.includes(dl[1]))",
+            "CI validator rejects a locale list missing default_locale",
         ],
         ["Verify i18n template version", "CI-side stale-template gate (0.3.6)"],
         [
@@ -189,6 +249,22 @@ async function buildI18nTemplates() {
             "pnpm exec astro-sveltia-pages init:i18n",
             "canonical pnpm upgrade command in the notice",
         ],
+        [
+            'COMMIT_AUTHOR_NAME: "__COMMIT_AUTHOR_NAME__"',
+            "configurable translation commit author name (0.4.5)",
+        ],
+        [
+            'COMMIT_AUTHOR_EMAIL: "__COMMIT_AUTHOR_EMAIL__"',
+            "configurable translation commit author email (0.4.5)",
+        ],
+        [
+            'I18N_NAME="${COMMIT_AUTHOR_NAME:-$I18N_ACTOR}"',
+            "commit author falls back to the workflow triggerer (0.4.5)",
+        ],
+        [
+            "YAML bare array: locales: [en, es, fr]",
+            "CI validator supports unquoted YAML locale lists (0.4.5)",
+        ],
     ];
 
     for (const [needle, label] of invariants) {
@@ -202,6 +278,7 @@ async function buildI18nTemplates() {
     const remap = await readFile(join(srcDir, "remap-translations.sh"), "utf-8");
     const remapInvariants = [
         ["canonical_lang", "restore Sveltia locale casing in output paths"],
+        ['basename "$dest_dir"', "0.4.2 guard: destination is a language folder"],
         ["lower()", "case-insensitive language matching"],
         ['mv -f "$f"', "plain mv instead of git mv"],
     ];
@@ -226,6 +303,23 @@ async function buildI18nTemplates() {
         );
     }
 
+    // The combined actions/cache@v4 saves its cache in a post step that only
+    // runs on successful jobs: a completed translation followed by a failed
+    // publish loses the whole incremental cache and pays for the model again.
+    if (/\buses:\s*actions\/cache@v4\b/.test(workflow)) {
+        throw new Error(
+            "i18n workflow must not use the combined actions/cache@v4; use actions/cache/restore@v4 + actions/cache/save@v4 with always().",
+        );
+    }
+
+    // 0.4.4 hardcoded this identity; GitHub then attributed every translated
+    // commit to a bot account instead of the person who published the post.
+    if (/i18n-bot@users\.noreply\.github\.com/.test(workflow)) {
+        throw new Error(
+            "i18n workflow must not hardcode the i18n-bot commit identity.",
+        );
+    }
+
     // Consumer-facing commands are pnpm-first. A stray `npx` would leave the
     // docs, CLI output and generated headers inconsistent again.
     for (const file of files) {
@@ -243,7 +337,66 @@ async function buildI18nTemplates() {
     );
 }
 
+// Nothing in the published package may name a consumer's private repository or
+// embed a personal noreply address. The literals are assembled at runtime so
+// this guard does not flag its own source while scanning `scripts/`.
+const PRIVATE_IDENTIFIER_PARTS = [
+    ["ref", "orteha"],
+    ["char", "most"],
+    ["next", "charm"],
+    ["top", "q"],
+    ["liang", "ningcn@users.noreply.github.com"],
+];
+const PRIVACY_SCAN_FILES = [
+    "README.md",
+    "README.zh-CN.md",
+    "CHANGELOG.md",
+    "CHANGELOG.zh-CN.md",
+];
+const PRIVACY_SCAN_DIRS = ["src", "templates", "scripts", "tests"];
+const TEXT_FILE = /\.(?:ts|mjs|js|md|yml|yaml|sh|json)$/;
+
+async function collectTextFiles(relativeDir, out) {
+    const entries = await readdir(join(root, relativeDir), { withFileTypes: true });
+
+    for (const entry of entries) {
+        const relative = join(relativeDir, entry.name);
+
+        if (entry.isDirectory()) {
+            await collectTextFiles(relative, out);
+        } else if (TEXT_FILE.test(entry.name)) {
+            out.push(relative);
+        }
+    }
+}
+
+async function assertNoPrivateIdentifiers() {
+    const forbidden = PRIVATE_IDENTIFIER_PARTS.map((parts) => parts.join(""));
+    const pattern = new RegExp(forbidden.join("|"), "i");
+    const files = [...PRIVACY_SCAN_FILES];
+
+    for (const dir of PRIVACY_SCAN_DIRS) {
+        await collectTextFiles(dir, files);
+    }
+
+    for (const file of files) {
+        const content = await readFile(join(root, file), "utf-8");
+        const hit = content.match(pattern);
+
+        if (hit) {
+            throw new Error(
+                `[privacy] ${file} leaks a private project/person identifier (${hit[0]}). Remove it before publishing.`,
+            );
+        }
+    }
+
+    console.log(
+        `[astro-sveltia-pages] Privacy scan passed (${files.length} tracked source/doc files).`,
+    );
+}
+
 async function main() {
+    await assertNoPrivateIdentifiers();
     await buildAuthTemplates();
     await buildI18nTemplates();
 }

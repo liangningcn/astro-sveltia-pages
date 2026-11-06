@@ -8,6 +8,253 @@ English documentation: [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
+## 0.4.6
+
+### 变更
+
+- **脱敏（无功能变动）。** 从 README、更新日志、源码注释、测试、生成的工作流模板以及
+  已发布的 Release 说明中，移除所有对私有消费方仓库与个人身份的引用；提交署名示例改为
+  通用占位符（`Your Name <you@users.noreply.github.com>`）。`scripts/build-templates.mjs`
+  新增构建期隐私扫描，任何私有项目名/个人邮箱在发布前都会被直接拦截。
+
+## 0.4.5
+
+### 新增
+
+- **`init:i18n --postinstall`：升级依赖时自动同步三份生成快照。**
+  在 `package.json` 配一行 `postinstall` 钩子后，本地 `pnpm add` / `pnpm install`
+  会自动跑；改动随升级那次 commit 进入仓库。钩子幂等（最新版不写文件）、
+  未启用 i18n 的仓库静默跳过、不生成 `.bak`、配置异常只告警且**不阻断 install**；
+  另提供独立 `--no-backup`。CI 建议改用 `git diff --exit-code` 闸门，因为
+  postinstall 会把 runner 里的副本修好，之后的 `--check` 反而会误判通过。
+- **译文提交署名可配置。** 0.4.4 及更早写死一个固定 bot 账号，GitHub 按该邮箱
+  把译文 commit 关联到 bot 上。现在默认署名为触发工作流的人（`github.actor` +
+  push 作者邮箱），也可用 `--commit-author "Name <email>"` 或工作流 env
+  `COMMIT_AUTHOR_NAME` / `COMMIT_AUTHOR_EMAIL` 固定成自己的账号；升级会保留已填值。
+  commit 模式与 PR 模式使用同一身份。
+- **支持经典 YAML CMS 配置。** `init:i18n` 自动探测 `public/admin/config.yml`，
+  兼容无引号的 `locales: [en, fr]`、`default_locale: en`、`structure: multiple_folders`
+  与 `#` 注释；CI 的 `Validate TARGET_LANGS` 使用同一算法（已用经典 YAML 配置实测）。
+
+### 修复
+
+- **`locale: 'zh'`（CMS 界面语言）被误当成语言列表。** `init:i18n` 与工作流里的
+  `Validate TARGET_LANGS` 都曾全文扫描 `/locale:/`：只要配置里出现顶层
+  `locale: 'zh'`，就会优先返回 `['zh']` 并跳过真正的 `i18n.locales` 数组，
+  生成 `TARGET_LANGS: "zh"`，其余 14 个目标语言被静默跳过（已用多语言配置实测）。
+  现改为**只在 `locales: [...]` 列表块内解析**（括号平衡，兼容数组与对象数组），
+  解析前先剥离注释；CLI 与 CI 校验保持同一算法，并有静态守卫防止两边漂移。
+- 新增闸门：解析出的语言列表若不包含 `default_locale`，CLI 与 CI 都会明确失败，
+  不再静默生成错误的语言清单。
+- `init:i18n` 现在也会自动探测 `sveltia.config.mjs` / `.js` 与
+  `public/admin/config.yml`，此前这类项目必须手动传 `--config`。
+- **Windows 下子目录配置文件会生成非法 YAML。** `relative(cwd, configPath)` 在
+  Windows 返回 `public\admin\config.yml`，写进 workflow 的双引号标量后 `\a`
+  被当成未知转义，整个 YAML 解析失败。现统一输出 POSIX 分隔符，并对所有
+  占位符值做 YAML 转义。
+
+### 迁移
+
+- Sveltia 配置无需更改：`locale: 'zh'` 是合法的 CMS 界面语言选项，不必再改成
+  常量来绕过（此前用于绕过的 `CMS_LOCALE` 常量可以还原）。
+- 升级到 0.4.5 后重跑一次 `pnpm exec astro-sveltia-pages init:i18n` 并提交三份
+  生成文件；之后建议配置 `postinstall` 钩子，升级即可自动同步。
+- 想让译文 commit 显示为自己的账号，重跑时加
+  `--commit-author "你的名字 <你的 GitHub 关联邮箱>"`；不加则署名为触发者。
+- 模板版本闸门要求 `TEMPLATE_VERSION` 与已装包版本一致，因此**所有消费方都需要
+  重跑一次 `init:i18n`**，否则下一次翻译会在 CI 直接失败。
+
+## 0.4.4
+
+### 修复
+
+- **译文全部翻完，却一篇都发不出去。** 实测 run `<run-id>`：15 个语言各 13 条
+  全部成功、`remap 完成：写入 15 个译文`、落盘路径校验通过；最后
+  `Self-check & commit to batch branch` 报 `推送 batch 分支失败` / `exit 1`，
+  publish 失败并建 issue，15 篇译文随 runner 一起被丢弃。
+  根因：`i18n/batch-<run_id>` 是**每次运行新建**的分支，远端本来就不存在；
+  旧逻辑在重试循环里无条件 `git rebase origin/$BR`，于是 5 次都报
+  `fatal: couldn't find remote ref i18n/batch-...`，永远推不出去。
+- 推送循环改为先判断远端分支是否存在：不存在就 `git push -u` 直接创建；
+  存在才 `git rebase` + `git push --force-with-lease`。并发分片竞争失败时下一轮
+  fetch 后会自动切回 rebase 路径，rebase 失败会 `git rebase --abort` 清理状态。
+  本地用真实 git 仓库实跑「首次创建」与「分支已存在（并发分片）」两种场景均通过。
+- **翻译缓存不再因发布失败而丢失。** `actions/cache@v4` 组合 action 的 post-save
+  只在 job 成功时执行，上述失败会把 `i18n-translations/*.json` 整份丢掉，重跑必须
+  重新付费调用模型。现拆成 `actions/cache/restore@v4` + `actions/cache/save@v4`，
+  save 用 `if: always()`；并先检查目录里确实有 `*.json` 才保存，避免空目录被存成
+  「最近一次缓存」污染 restore-keys。
+- 失败 issue 的排查顺序补充 batch 分支首次推送特征与缓存恢复办法。
+
+### 翻译缓存在哪里 / 如何处理
+
+- 三份副本：① run 内工作目录 `i18n-translations/`（runner 销毁即消失）；
+  ② GitHub Actions cache（0.4.4 起失败也保存；7 天未访问会被清理、10GB 按 LRU 淘汰）；
+  ③ 每分片 artifact `translation-logs-<run_id>-<shard>`（`if: always()`，
+  默认保留 90 天，**发布失败也一定在**）。
+- 本次 run `<run-id>`：日志开头 `Cache not found`、结尾没有 `Cache saved`，
+  所以 ② 里没有；但 artifact `translation-logs-<run-id>-0`（16 文件 / 28.7 KB）
+  已上传成功，15 个 `<lang>.json` 都在里面。
+- 恢复：下载该 artifact → 把 `*.json` 放进仓库根目录 `i18n-translations/` →
+  重跑工作流（或 Actions → i18n-translate → Run workflow 勾 force）。命中缓存时
+  几乎不调用模型，即可重建并发布 15 篇译文。
+- 不建议默认把缓存提交进仓库：每次翻译都会多出 15 个 JSON 的 diff；只有需要
+  跨 Actions 缓存淘汰周期永久留存时才这么做。
+
+### 迁移
+
+- 每个消费方仓库重跑 `pnpm exec astro-sveltia-pages init:i18n` 并提交重新生成的
+  三份文件（模板版本 `0.4.4`）。Secret、CMS 配置、frontmatter 都不用改。
+- 升级后建议手动触发一次 `Run workflow`（勾 force）把上次未发布的译文补发。
+
+## 0.4.3
+
+### 修复
+
+- **删除 EN 文章会触发一次假的翻译失败。** GitHub `on.push.paths` 对【被删除】的
+  文件同样匹配：删除 `src/content/blog/en/xxx.md` 仍会启动工作流，而 0.4.2 的
+  detect 只处理「文件存在时读 frontmatter」这一分支，文件不存在时 `reason`
+  保持为空 → 该路径被当成待译文件送进 `Stage EN sources`，随即报
+  `源文件不存在` / `exit 1`，publish 失败并自动建一条 `ci-failure` issue。
+- detect 现在在读取 frontmatter **之前**显式排除工作树里已不存在的 EN 路径
+  （删除 / 重命名的旧路径），输出 `has_files=false`，translate / publish 显示
+  Skipped；跳过原因统计新增「已删除/重命名」，并用 notice 说明这是正常跳过。
+- detect 顺手加固两个边界：新建分支首次 push（`github.event.before` 全 0，
+  `git diff 000…0 AFTER` 会 `fatal: bad object`）改为回退 `git ls-files`；
+  仓库里一个 EN 文件都没有时 `grep` 无匹配不再让 `execSync` 抛错。
+- `Stage EN sources` 的「源文件不存在」错误改为带排查指引：0.4.3 正常情况下
+  不会再走到这里，若仍出现则提示重跑 `init:i18n` 升级工作流。
+- 明确一个行为边界：删除 EN 源文件**不会**自动删除其它语言目录下已发布的译文；
+  若要彻底移除该文章，需连同各语言目录里的同名 md 一起提交删除。
+
+### 迁移
+
+- 每个消费方仓库重跑 `pnpm exec astro-sveltia-pages init:i18n` 并提交重新生成的
+  三份文件（模板版本 `0.4.3`）。Secret、CMS 配置、frontmatter 都不用改。
+
+## 0.4.2
+
+### 修复
+
+- **偶发「某几个语言 0 篇译文」会拖垮整次发布。** 0.4.1 的凭证修复生效后，
+  消费方实测 15 个语言里 13 个成功、`de` / `pl` 失败，publish 报
+  `译文缺失 2 项`，结果 13 篇已完成的译文也全部没有发布。
+  根因在上游 `pelikhan/action-continuous-translation@v0.2.11`：它把待译节点包成
+  `┌T000┐…└T000┘` 标记，要求模型用 ` ```T000 … ``` ` 代码围栏逐条返回；
+  DeepSeek 偶尔把输入标记原样抄回（德语 / 波兰语日志里全是 `┌T000┐`），
+  上游只从代码围栏解析译文 → `translations: 0` / `No translations found`。
+  它内部的 5 次重试又命中 `runPrompt(cache:true)` 的同一份坏响应
+  （`usage.jsonl` 里 4 条 `total:0`），永远无法自愈。
+- `instructions` 增加强制输出格式约束：每个 HASH 单独一个 ` ```Tnnn ` 代码围栏，
+  禁止回显 `┌` / `└` / `┐` / `┘` 标记，禁止把所有译文塞进一个代码块，
+  禁止把整个响应包进代码块。
+- `Verify translations were produced` 改为两段式：先做**非致命**校验并输出
+  缺失语言清单；`Prepare clean retry for missing languages` 清掉 `.genaiscript`
+  响应缓存与对应 `<lang>.json` 增量缓存，再用 `Retry missing languages once`
+  只重跑这些语言（新进程 + 新 prompt hash，不再是坏响应回放）；重试后用
+  hard 模式收口。校验脚本写在 `$RUNNER_TEMP`，不新增需要提交的模板文件。
+- 新增 `env.ALLOW_PARTIAL_TRANSLATIONS`（默认 `"true"`）：重试后仍缺失时告警并
+  发布已成功的语言，不再因为 1 个语言失败丢掉其余 14 个；设 `"false"` 恢复
+  严格模式。两种模式都会打印缺失清单并写入 Step Summary。
+- 新增 **`Verify destination layout`**：remap 后逐条校验 git 暂存区里的译文都位于
+  `<content_root>/<collection>/<lang>/<slug>.md`（例如
+  `src/content/blog/fr/<slug>.md`）；`remap-translations.sh` 也在写入前断言
+  目标目录名就是目标语言码。彻底排除「译文被写成 `.../blog/<slug>.fr.md`」。
+- 失败 issue 的排查顺序补充 `┌T000┐` 回显 / `No translations found` 特征与
+  `Verify destination layout`。
+
+### 迁移
+
+- 每个消费方仓库重跑 `pnpm exec astro-sveltia-pages init:i18n` 并提交重新生成的
+  三份文件（模板版本 `0.4.2`）。Secret、CMS 配置、frontmatter 都不用改。
+- `translation-logs-*` 产物里的 `<lang>.json` 是翻译缓存（源片段 → 译文），
+  可用来核对完成度与逐句质量；`{}` 表示该语言本次 0 篇。最终 md 仍存放在
+  对应语言目录，不在该产物里。
+
+## 0.4.1
+
+### 修复
+
+- **翻译引擎始终没收到 DeepSeek 凭证，静默回退到了 GitHub Models。**
+  `pelikhan/action-continuous-translation@v0.2.11` 把 `openai_api_key`、
+  `openai_api_base`、`model_alias` 声明为 action 输入，GitHub 会把它们注入成
+  `INPUT_OPENAI_API_KEY` 等变量；但其内置的 GenAIScript 2.3.9 读取 OpenAI
+  provider 用的是**无前缀**的 `OPENAI_API_KEY` / `OPENAI_API_BASE`，模型别名用
+  `GENAISCRIPT_MODEL_<ID>`。只传 `with:` 时
+  `host.resolveLanguageModel('translation')` 找不到可用 provider，
+  `genaisrc/src/models.mts` 便回退到硬编码默认值 `github:openai/gpt-4o`；而模板
+  又没有传 `github_token`，于是 15 个语言逐一报
+  `GitHub authentication required`，一篇译文都没写出，genaiscript 却仍打印
+  `success` 并以 exit 0 结束 —— 直到 `Verify translations were produced` 才失败，
+  且错误信息误导性地指向「检查 API Key」。
+  真实现象（消费方仓库，2026-11-06）：
+  `Error connecting to translation model github:openai/gpt-4o: GitHub authentication required`。
+- 翻译步骤改为通过 step 级 `env:` 显式注入 `OPENAI_API_KEY`、`OPENAI_API_BASE`、
+  `GENAISCRIPT_DEFAULT_MODEL`、`GENAISCRIPT_MODEL_TRANSLATION`、
+  `GENAISCRIPT_MODEL_VALIDATION`（Docker action 会原样透传）。`with:` 里的三项
+  保留只为兼容上游未来版本，不再是凭证来源。
+- 新增 `env.TRANSLATION_MODEL`（默认 `deepseek-flash`）与 `env.OPENAI_API_BASE`，
+  模型退役时只改一处即可。
+- 新增 **Preflight translation credentials** 步骤：Key 缺失或 `/models` 返回
+  401/403 时立即失败；打印配置的模型与端点；模型不在服务商模型列表时给出告警。
+  不再等 15 个语言各失败一次才发现 provider 配错。
+- `Verify translations were produced` 与自动创建的 issue 的排查顺序改为先看
+  预检结果和 `github:openai/gpt-4o` 回退特征，不再默认怀疑 API Key。
+
+### 迁移
+
+- 在每个消费方仓库重跑 `pnpm exec astro-sveltia-pages init:i18n` 并提交重新生成的
+  三份文件（模板版本 `0.4.1`）。**不需要**改 CMS 配置、frontmatter 或 Secret：
+  `DEEPSEEK_API_KEY` 保持在原处即可。
+- 若 DeepSeek 更名模型，改 `env.TRANSLATION_MODEL` 后重跑；预检步骤会打印可用
+  模型 id 列表。
+
+## 0.4.0
+
+### 破坏性变更
+
+- **是否翻译改为「每篇 md 自带开关」，不再按集合判断。** 工作流完全不再解析
+  CMS 集合：`on.push.paths` 改成一条通配 `<content-root>/**/en/**`，覆盖所有
+  集合；detect 只保留 frontmatter 里写了 `autoTranslate: true` 的 EN 文件。
+  没打开开关的 EN 变更就是普通修改，不触发翻译；修改其它语言版本的文件
+  永远不触发工作流，后台人工改译文是安全的。
+- 生成的工作流不再有 `env.SKIP_COLLECTIONS`，CLI 的 `--collections` /
+  `--skip-collections` 参数一并移除。集合也不再需要配置
+  `i18n: { save_all_locales: false, ... }`。
+- **默认值反转为 opt-in**：0.3.x 里用 `autoTranslate: false` 关闭翻译的文件，
+  现在必须把值改成 `true` 才会送翻。
+
+### 新增
+
+- `env.OVERWRITE_MODE`：`all`（默认）在开关打开的文章每次 EN 变更时覆盖已有
+  译文；`missing` 只补写尚不存在的译文。
+- 译文文件 frontmatter 里写 `translateLock: true`，则两种模式下都永不覆盖，
+  该语言版本交回 CMS 后台独占维护。
+- detect 为每个被跳过的 EN 文件打印具体原因（未开开关 / 草稿 / 模板），并在
+  零文件时用 `::warning::` 输出各类计数，不再静默。
+
+### 修复
+
+- 0.3.7 / 0.3.8 那一整类集合解析 bug 彻底消失：`media_folder:` 幽灵条目、
+  待翻译集合名泄漏进排除列表、末尾全局 `i18n` 块或注释里的
+  `initial_locales` 把最后一个集合误判。CLI 里已经没有集合解析代码。
+
+### 迁移
+
+1. 升级后在每个消费方仓库重跑 `pnpm exec astro-sveltia-pages init:i18n`，
+   并提交重新生成的三份文件（模板版本 `0.4.0`）。
+2. 给每个 CMS 集合的 `fields` 加一个开关字段，并写进 `_template.md`
+   让新建文章默认关闭：
+   `{ label: '自动翻译', name: 'autoTranslate', widget: 'boolean', default: false, i18n: 'duplicate' }`。
+3. 存量 EN 文件**默认不会被翻译**，只有显式设了 `autoTranslate: true` 才会。
+   不要一次性给全仓库打开开关；用 `workflow_dispatch` + `force` + `scope`
+   分批回填。
+4. 若某些语言版本是人工维护的，把 `OVERWRITE_MODE` 设为 `"missing"`，或给
+   这些译文加 `translateLock: true`。否则开关打开的文章每次 EN 变更都会
+   重新生成并覆盖全部目标语言。
+
+---
+
 ## 0.3.7
 
 ### 修复
@@ -43,8 +290,8 @@ English documentation: [CHANGELOG.md](CHANGELOG.md).
 
 ## 0.3.6
 
-修复 0.3.5 引入的「升级检测」缺陷。消费方仓库（`nextcharm`，运行
-`42170827866`，2026-11-06）的真实 CI 日志显示：包已经装到 0.3.5，仓库里提交的
+修复 0.3.5 引入的「升级检测」缺陷。消费方仓库（运行
+`<run-id>`，2026-11-06）的真实 CI 日志显示：包已经装到 0.3.5，仓库里提交的
 却仍是 **0.3.4 的 workflow 快照**，失败表现和 API Key 出问题几乎无法区分。
 
 ### 日志诊断

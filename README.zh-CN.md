@@ -378,22 +378,30 @@ export const collections = {
         pnpm exec astro-sveltia-pages init:i18n
         ```
 
-        它会自动探测 `sveltia-cms.config.mjs`（可用 `--config <path>` 覆盖），读取
-        `i18n.default_locale`、`i18n.locales` 与各集合的 `folder`，填充模板占位符，并写出三份文件：
+        它会自动探测 `sveltia-cms.config.mjs` / `sveltia.config.mjs`，
+        0.4.5 起也支持经典 YAML 配置 `public/admin/config.yml`
+        （无引号的 `locales: [en, fr]` 同样能解析；可用 `--config <path>` 覆盖），读取
+        `i18n.default_locale`、`i18n.locales` 与 `i18n.structure`，填充模板占位符，
+        并写出三份文件（0.4.0 起**不再解析集合**，是否翻译由每篇 md 的 frontmatter 决定）：
 
         - `.github/workflows/i18n-translate.yml`
         - `i18n/glossary.md`
         - `scripts/remap-translations.sh`
+
+        只有 `i18n.locales` 会用来生成 `TARGET_LANGS`；顶层 `locale`（CMS 界面语言，
+        例如 `locale: 'zh'`）与 `default_locale` 都不会被当作语言列表。
 
         可用参数：
 
         - `--content-root <path>` — 内容根目录（默认 `src/content`）
         - `--default-locale <lang>` — 源语言（默认 `en`）
         - `--project-name <name>` — 用于术语表标题
-        - `--collections <a,b,c>` — 仅接入指定集合
-        - `--skip-collections <a,b>` — 始终排除这些集合
+        - `--commit-author "Name <email>"` — 固定译文 commit 的署名（见下文）
         - `--force` — 覆盖已存在的文件
         - `--check` — 只校验生成文件是否为最新版本（过期则非零退出，可用于 CI）
+        - `--no-backup` — 升级时不生成 `*.bak`（git 历史即备份）
+        - `--postinstall` — 供 `package.json` 钩子使用：未启用 i18n 时静默跳过、
+          只升级过期文件、不产生 `.bak`、任何异常都降级为告警而不阻断 install
 
         成功执行时**绝不会没有输出**：每份文件会打印一行 `已写入 …`（或
         `⬆ 已升级 …`），随后输出 `i18n 自动翻译已初始化（模板 …，源语言 … → …）`
@@ -414,26 +422,108 @@ export const collections = {
 > 可在 CI 中加入 `pnpm exec astro-sveltia-pages init:i18n --check` 自动拦截过期模板
 > （或设置 `i18nTemplateCheck: "error"`）。
 
+**升级自动化（0.4.5 起，推荐）**：把「升级后手动重跑」变成不需要记的事，在
+`package.json` 加一行钩子即可：
+
+```json
+"scripts": {
+    "postinstall": "node ./node_modules/astro-sveltia-pages/dist/cli.mjs init:i18n --postinstall"
+}
+```
+
+> **本地 `pnpm add` / `pnpm install`，postinstall 自动跑；改动随升级那次 commit 进入仓库。**
+
+钩子是幂等的：模板已是最新版时一个字节都不写；仓库没启用 i18n（三份文件都不存在）
+时静默跳过；升级不生成 `.bak`；配置缺失等异常只打印告警，**绝不阻断 install**。
+用 `dist/cli.mjs` 而不是 bin shim，是为了避开 pnpm 在部分 Windows/junction 环境下
+先跑生命周期脚本、后链接 `.bin` 的时序问题。
+
+> ⚠️ CI 里 postinstall 同样会跑，并会把 runner 中的副本升级到最新，因此之后
+> 再跑 `--check` 会"通过"却掩盖仓库里仍是旧快照。CI 闸门请改用
+> `git diff --exit-code -- .github/workflows/i18n-translate.yml i18n/glossary.md scripts/remap-translations.sh`：
+> install 一旦改了文件就立刻失败，提示把三份快照随升级提交。
+> 另外不要把这个命令挂到 Cloudflare / EdgeOne Pages 的 build command 上——构建容器
+> 只读且会销毁，改动进不了仓库，版本闸门照样失败。
+
+**译文提交署名（0.4.5 起）**：0.4.4 及更早把作者写死为一个固定 bot 账号，GitHub
+会按那个 noreply 邮箱把译文 commit 关联到该账号，看起来像机器人发稿。现在默认
+署名为**触发本次工作流的人**（`github.actor` + push 作者邮箱）。想固定成自己：
+
+```bash
+pnpm exec astro-sveltia-pages init:i18n --commit-author "你的名字 <you@users.noreply.github.com>"
+```
+
+也可以直接编辑生成 workflow 的 `env.COMMIT_AUTHOR_NAME` / `COMMIT_AUTHOR_EMAIL`，
+后续升级会保留已填的值。邮箱需是 GitHub 账号关联的邮箱（推荐
+`username@users.noreply.github.com`），否则只显示名字、不会关联到账号。
+
 2.  在仓库添加 GitHub Secret（**Settings → Secrets and variables → Actions → New repository secret**）：
 
     - `DEEPSEEK_API_KEY` — DeepSeek API Key（`sk-…` 开头），申请地址
-      <https://platform.deepseek.com>。工作流会调用 DeepSeek 的 OpenAI 兼容端点
-      `https://api.deepseek.com`，使用 `deepseek-flash`（旧名 `deepseek-v4-flash` 已退役）。
+      <https://platform.deepseek.com>。端点由 `env.OPENAI_API_BASE` 配置
+      （默认 `https://api.deepseek.com`），模型由 `env.TRANSLATION_MODEL` 配置
+      （默认 `deepseek-flash`，旧名 `deepseek-v4-flash` 已退役）。
+      翻译步骤会把 Key 注入为 `OPENAI_API_KEY`、把模型注入为
+      `GENAISCRIPT_MODEL_TRANSLATION` / `GENAISCRIPT_MODEL_VALIDATION`——这些
+      变量名是 GenAIScript 硬性要求的；只写 action 的 `with:` 输入
+      （`openai_api_key` / `model_alias`）会静默回退到 `github:openai/gpt-4o`，
+      导致一篇译文都产不出（0.4.1 已修）。翻译前还有
+      **Preflight translation credentials** 步骤校验 Key 并打印可用模型列表。
 
-3.  在 Sveltia CMS 配置中，**每个需要自动翻译的集合都必须设置**：
+        **0.4.2 起**：翻译先做一次非致命校验；若个别语言因为模型没按
+        ` ```Tnnn ` 代码围栏输出而缺译文，工作流会清掉坏缓存、只对这些语言
+        干净重试一次。重试后仍缺失时按 `ALLOW_PARTIAL_TRANSLATIONS`（默认
+        `"true"`）告警并发布已成功的语言，不会因为 1 个语言失败丢掉其余 14 个；
+        设 `"false"` 可恢复「缺一即失败」的严格模式。落盘后还会用
+        **Verify destination layout** 校验译文确实位于
+        `<content-root>/<collection>/<lang>/<slug>.md`（例如
+        `src/content/blog/fr/<slug>.md`）。
+
+        **翻译缓存（0.4.4 起）**：`i18n-translations/<lang>.json` 是「源片段 → 译文」
+        字典，源文本没变就不调用模型、不重复计费。它同时存在三处：run 内工作目录、
+        GitHub Actions cache、以及 `if: always()` 上传的 artifact
+        `translation-logs-<run_id>-<shard>`（发布失败也一定在，默认保留 90 天）。
+        0.4.4 把缓存拆成 `actions/cache/restore@v4` + `actions/cache/save@v4`，
+        **发布失败也保存缓存**，重跑不必重新付费调用模型。若日志开头是
+        `Cache not found`、结尾没有 `Cache saved`，就到该 run 页面下载 artifact，
+        把 `*.json` 放回 `i18n-translations/` 再重跑即可恢复。
+        Actions cache 7 天未访问会被清理、总配额 10GB 按 LRU 淘汰；只有需要永久
+        留存才把该目录提交进仓库（默认不建议，每次翻译会多出 15 个 JSON 的 diff）。
+
+3.  给 Sveltia CMS 的**每个集合**加一个「自动翻译」开关（并写进 `_template.md`，
+    让新建文章默认关闭）：
 
     ```js
-    i18n: { save_all_locales: false, initial_locales: ["en"] }
+    { label: '自动翻译', name: 'autoTranslate', widget: 'boolean',
+      default: false, i18n: 'duplicate' }
     ```
 
-    这样 CMS 只会提交英文源文件，其余语言由 CI 生成。同时把不可翻译字段（`slug`、图片路径等）标记为
-    `i18n: duplicate`，并确保 backend **不要**设置 `skip_ci: true`。
+    **开关语义（0.4.0 起）**：
+
+    - EN 文件 frontmatter 里 `autoTranslate: true` → 送翻，并覆盖全部目标语言译文；
+    - 不写 / `false` → 普通修改，CI 完全不碰这篇文章；
+    - 修改其它语言版本（`fr` / `de` / …）的文件 → 永远不触发工作流，后台可随意改。
+
+    工作流用 `on.push.paths: <content-root>/**/en/**` 一条通配覆盖所有集合，
+    不再按集合区分，所以产品、博客、页面一视同仁。不可翻译字段（`slug`、
+    图片路径等）仍标记 `i18n: duplicate`，backend **不要**设置 `skip_ci: true`。
+
+    > **删除文章（0.4.3 起）**：`on.push.paths` 对删除的文件同样匹配，所以删掉
+    > 一篇 EN 文章也会启动工作流。detect 会先过滤掉已不存在的路径，translate /
+    > publish 显示 Skipped，不会再出现「源文件不存在」的假失败与误报 issue。
+    > 但删除 EN 源文件**不会**自动删除其它语言目录下已发布的译文；要彻底移除
+    > 文章，请连同各语言目录里的同名 md 一起提交删除。
+
+    > **保护人工译文**：默认 `OVERWRITE_MODE: "all"`，开关打开的文章每次 EN
+    > 变更都会重新生成并覆盖全部译文。若要保留后台改过的译文，把工作流里的
+    > `OVERWRITE_MODE` 改为 `"missing"`（只补写尚不存在的译文），或在某个译文
+    > 文件的 frontmatter 里加 `translateLock: true`（该语言版本永不覆盖）。
 
 4.  ⚠️ **提交信息规则（重要）：** 提交信息里绝对不能出现方括号包裹的 CI 跳过标记，如 `[skip ci]` / `[ci skip]` / `skip-checks`。在 GitHub Actions + Cloudflare Pages 上，这类标记会让整次 push 的工作流 **和** Cloudflare 部署一起被跳过，导致翻译推送（或任何部署）静默不执行。
 
-5.  向 `main` 推送一个英文源文件（例如 `src/content/blog/en/my-post.md`）即会触发 `i18n-translate`：它会把变更翻译成全部目标语言，自检通过后提交回 `main`（`PUBLISH_MODE: "commit"`）。若想保留人工合并闸门，可在生成的工作流中把 `PUBLISH_MODE` 改为 `"pr"`。英文源会立即上线，其余语言在同一次后续提交中一起发布。自 0.3.5 起，若一篇译文都没产出，工作流会**显式失败并自动建 issue**，不再出现"全绿但没翻译"。
+5.  向 `main` 推送一个**打开了 `autoTranslate: true`** 的 EN 文件（例如 `src/content/blog/en/my-post.md`）即会触发 `i18n-translate`：它会把变更翻译成全部目标语言，自检通过后提交回 `main`（`PUBLISH_MODE: "commit"`）。没打开开关的 EN 变更只是普通修改，detect 会打印跳过原因、`translate` / `publish` 显示 Skipped。若想保留人工合并闸门，可在生成的工作流中把 `PUBLISH_MODE` 改为 `"pr"`。英文源会立即上线，其余语言在同一次后续提交中一起发布。自 0.3.5 起，若一篇译文都没产出，工作流会**显式失败并自动建 issue**，不再出现"全绿但没翻译"。
 
-> **增量与存量回填：** 工作流通过 `actions/cache` 缓存 pelikhan 的逐语言翻译缓存（`i18n-translations/<lang>.json`），重跑只会重新翻译发生变化的节点。注意 pelikhan 是从英文源 + 该缓存**重新生成**译文文件，并**不读取**已存在的译文 Markdown，因此人工修改过的译文在下一次英文源变更时会被覆盖。若要为已填充的存量站点引导翻译，可手动运行工作流（`workflow_dispatch`），勾选 `force` 并填写 `scope` 正则（如 `posts`）。
+> **增量与存量回填：** 工作流通过 `actions/cache` 缓存 pelikhan 的逐语言翻译缓存（`i18n-translations/<lang>.json`），重跑只会重新翻译发生变化的节点 —— 这省的是 API 调用，**写回时仍是整篇重新生成**。pelikhan 并不读取已存在的译文 Markdown，因此 `OVERWRITE_MODE: "all"` 下人工修改过的译文会被覆盖（用 `translateLock: true` 或 `"missing"` 模式保护）。若要为已填充的存量站点引导翻译，先给目标 EN 文件打开 `autoTranslate: true`，再手动运行工作流（`workflow_dispatch`），勾选 `force` 并填写 `scope` 正则（如 `posts`）分批回填；只有打开开关的文件会进入清单。
 
 ### 只读模式
 

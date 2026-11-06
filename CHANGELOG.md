@@ -10,6 +10,311 @@ section below.
 
 ---
 
+## 0.4.6
+
+### Changed
+
+- **Privacy hardening (no functional change).** Removed every reference to private
+  consumer repositories and personal identities from the README, CHANGELOG, source
+  comments, tests, the generated workflow template and the published Release notes.
+  Commit-author examples now use the generic placeholder
+  `Your Name <you@users.noreply.github.com>`. A build-time privacy scan in
+  `scripts/build-templates.mjs` now rejects any future leak of a private project
+  name or personal email before the package is published.
+
+## 0.4.5
+
+### Added
+
+- **`init:i18n --postinstall` keeps the committed snapshots in sync automatically.**
+  With one `postinstall` line in `package.json`, local `pnpm add` / `pnpm install`
+  runs the hook and the change rides along in the same upgrade commit. The hook
+  is idempotent, a silent no-op when i18n is unused, creates no `.bak` files,
+  and degrades errors to warnings so install never fails. A standalone
+  `--no-backup` flag is available too. CI should gate with `git diff --exit-code`
+  instead, because postinstall repairs the runner copies and can make a later
+  `--check` pass while the committed snapshots are still stale.
+- **Configurable translation commit author.** Up to 0.4.4 a fixed bot identity
+  was hardcoded, so GitHub linked every translated commit to that bot account.
+  Commits now default to whoever triggered the run (`github.actor` + the push
+  author's email), and can be pinned with
+  `--commit-author "Name <email>"` or the workflow's `COMMIT_AUTHOR_NAME` /
+  `COMMIT_AUTHOR_EMAIL` env (preserved across upgrades). Commit mode and PR mode
+  share the same identity.
+- **Classic YAML CMS configs are supported.** `init:i18n` auto-detects
+  `public/admin/config.yml` and understands unquoted `locales: [en, fr]`,
+  `default_locale: en`, `structure: multiple_folders` and `#` comments; the CI
+  `Validate TARGET_LANGS` step uses the same algorithm (verified against a classic YAML CMS config).
+
+### Fixed
+
+- **The CMS UI language `locale: 'zh'` was parsed as the locale list.** Both
+  `init:i18n` and the workflow's `Validate TARGET_LANGS` step scanned the whole
+  config for `/locale:/`. A top-level `locale: 'zh'` short-circuited that scan,
+  so the real `i18n.locales` array was ignored and `TARGET_LANGS` became `zh`
+  while the other 14 locales were silently skipped (reproduced with a real multi-locale config).
+  Parsing now happens **only inside the `locales: [...]` block** (bracket
+  balanced, both array and object-array forms), after stripping comments. The
+  CLI and the CI validator use the same algorithm, guarded by static checks.
+- A parsed locale list that does not contain `default_locale` now fails loudly
+  in both the CLI and CI instead of producing a bogus language list.
+- `init:i18n` also auto-detects `sveltia.config.mjs` / `.js` and
+  `public/admin/config.yml`; those projects previously had to pass `--config`.
+- **Windows paths could produce invalid YAML.** `relative()` returned
+  `public\admin\config.yml`, and `\a` inside a double-quoted YAML scalar is an
+  unknown escape, so the whole workflow failed to parse. Paths are now emitted
+  with POSIX separators and every placeholder value is YAML-escaped.
+
+### Migration
+
+- No Sveltia config change is needed: `locale: 'zh'` is a legitimate CMS UI
+  option and no longer needs the constant workaround (the `CMS_LOCALE` constant hack
+  can be reverted).
+- After upgrading to 0.4.5, rerun `pnpm exec astro-sveltia-pages init:i18n` once
+  and commit the three generated files; then configure the `postinstall` hook so
+  future upgrades sync themselves.
+- To attribute translated commits to your own account, rerun with
+  `--commit-author "Your Name <your GitHub-linked email>"`; otherwise the
+  triggerer is used.
+- The CI version gate compares `TEMPLATE_VERSION` with the installed package, so
+  **every consumer must rerun `init:i18n` once** or the next translation fails.
+
+## 0.4.4
+
+### Fixed
+
+- **All 15 locales were translated, then every one of them was lost.** In run
+  `<run-id>` each locale produced 13/13 strings, `remap` wrote 15 files and
+  the destination-layout check passed; the final `Self-check & commit to batch
+branch` step failed with "push batch branch failed" / `exit 1`, `publish`
+  failed and opened an issue, and the 15 translations died with the runner.
+  Root cause: `i18n/batch-<run_id>` is a **brand-new** branch on every run. The
+  retry loop always called `git rebase origin/$BR`, which does not exist yet, so
+  all 5 attempts produced `fatal: couldn't find remote ref i18n/batch-...`.
+- The loop now checks whether the remote branch exists: if not, it uses
+  `git push -u` to create it; otherwise it rebases and pushes with
+  `--force-with-lease`. A shard that loses the first-push race switches to the
+  rebase path on its next `fetch`, and a failed rebase is cleaned up with
+  `git rebase --abort`. Both the "first run" and "branch already exists
+  (concurrent shard)" cases were exercised against a real local git remote.
+- **The incremental translation cache no longer disappears on a failed
+  publish.** The combined `actions/cache@v4` saves only in a post step that runs
+  on successful jobs, so the failure above discarded every
+  `i18n-translations/<lang>.json` and a rerun would pay for the model again.
+  It is now split into `actions/cache/restore@v4` + `actions/cache/save@v4`
+  with `if: always()`. A guard step only saves when `*.json` files actually
+  exist, so an empty directory can never become the "most recent cache" and
+  poison `restore-keys`.
+- The failure issue now names the first-push symptom and the cache recovery
+  path.
+
+### Where the translation cache lives / how to handle it
+
+- Three copies: (1) the run's working directory `i18n-translations/` (gone when
+  the runner is destroyed); (2) GitHub Actions cache (0.4.4 saves it even on
+  failure; entries unused for 7 days are evicted, 10 GB total, LRU); (3) the
+  per-shard artifact `translation-logs-<run_id>-<shard>` uploaded with
+  `if: always()` — always present after a failure, retained 90 days by default.
+- For run `<run-id>`: the log starts with `Cache not found` and has no
+  `Cache saved` at the end, so (2) is empty. But artifact
+  `translation-logs-<run-id>-0` (16 files / 28.7 KB) uploaded successfully
+  and contains all 15 `<lang>.json` files.
+- To recover: download that artifact, put the `*.json` files into
+  `i18n-translations/` at the repo root, then rerun the workflow (or use
+  Actions → i18n-translate → Run workflow with `force`). With the cache hit,
+  the 15 translations are rebuilt and published with virtually no model calls.
+- Do not commit the cache directory by default: every translation would add 15
+  JSON diffs. Only do it if you need persistence beyond the Actions cache
+  eviction window.
+
+### Migration
+
+- Re-run `pnpm exec astro-sveltia-pages init:i18n` in every consumer repo and
+  commit the three regenerated files (template `0.4.4`). No Secret, CMS config
+  or frontmatter changes are needed.
+- After upgrading, trigger `Run workflow` once with `force` to publish the
+  translations that the previous failed run could not deliver.
+
+## 0.4.3
+
+### Fixed
+
+- **Deleting an EN post triggered a bogus translation failure.** GitHub's
+  `on.push.paths` also matches _deleted_ paths: removing
+  `src/content/blog/en/xxx.md` still starts the workflow, but 0.4.2's detect
+  only handled the "file exists → read frontmatter" branch. For a missing file
+  `reason` stayed empty, so the path was queued for translation, `Stage EN
+sources` failed with "source file not found" / `exit 1`, and `publish`
+  reported failure and opened a `ci-failure` issue.
+- detect now explicitly excludes EN paths that no longer exist in the working
+  tree (deleted paths and the old side of a rename) **before** reading
+  frontmatter. It emits `has_files=false`, so translate / publish show
+  Skipped. Skip counters gain "deleted/renamed" and a notice explains that
+  this is an expected no-op.
+- Two extra detect edge cases: a first push to a new branch
+  (`github.event.before` is all zeroes, so `git diff 000…0 AFTER` fails with
+  `fatal: bad object`) now falls back to `git ls-files`; and a repository with
+  zero EN files no longer crashes when `grep` finds no match.
+- The "source file not found" error in `Stage EN sources` now carries
+  troubleshooting guidance: 0.4.3 should never reach it, and if it does the
+  message says to re-run `init:i18n` to upgrade the workflow.
+- Clarified behaviour: deleting an EN source does **not** delete the already
+  published translations in the other locale folders. To remove a post
+  entirely, commit the deletions of the same slug in every locale folder too.
+
+### Migration
+
+- Re-run `pnpm exec astro-sveltia-pages init:i18n` in every consumer repo and
+  commit the three regenerated files (template `0.4.3`). No Secret, CMS config
+  or frontmatter changes are needed.
+
+## 0.4.2
+
+### Fixed
+
+- **A flaky "0 translations for a couple of locales" failure discarded the
+  whole batch.** With the 0.4.1 credential fix working, a real consumer run
+  produced 13 of 15 locales successfully; `de` and `pl` failed, `publish`
+  reported `2 missing translations`, and all 13 finished translations were
+  thrown away too. Root cause is upstream
+  `pelikhan/action-continuous-translation@v0.2.11`: it wraps each node in
+  `┌T000┐…└T000┘` markers and requires one ` ```T000 … ``` ` fenced code region
+  per HASH. DeepSeek occasionally echoes those input markers back instead
+  (the German / Polish logs contain only `┌T000┐`), and the engine parses
+  translations exclusively from `fences` → `translations: 0` /
+  `No translations found`. Its 5 built-in retries then replay the same cached
+  bad response (`runPrompt({ cache: true })`; `usage.jsonl` shows four
+  `total: 0` entries), so it can never recover by itself.
+- `instructions` now state the output format as mandatory: one ` ```Tnnn `
+  fenced region per HASH, never echo `┌` / `└` / `┐` / `┘`, never merge all
+  HASHes into one code block, never wrap the whole response.
+- `Verify translations were produced` is now two-phase: a **non-fatal** first
+  pass emits the missing locale list; `Prepare clean retry for missing
+languages` removes the `.genaiscript` response cache and the affected
+  `<lang>.json` caches, then `Retry missing languages once` re-runs the action
+  for those locales only (fresh process + fresh prompt hash, not a replay).
+  A hard pass afterwards closes the gate. The verifier lives in
+  `$RUNNER_TEMP`, so no fourth generated file is added.
+- New `env.ALLOW_PARTIAL_TRANSLATIONS` (default `"true"`): if a locale is still
+  missing after the retry, publish the successful locales with a warning
+  instead of losing all of them because of one locale. Set `"false"` for strict
+  all-or-nothing behaviour; both modes print the missing list and write it to
+  the Step Summary.
+- New **`Verify destination layout`**: after remap, every staged content file
+  must live in `<content_root>/<collection>/<lang>/<slug>.md` (e.g.
+  `src/content/blog/fr/<slug>.md`). `remap-translations.sh` also asserts the
+  destination directory name equals the target locale before writing, ruling
+  out `.../blog/<slug>.fr.md`.
+- The failure issue now mentions the `┌T000┐` echo / `No translations found`
+  signature and the destination-layout check.
+
+### Migration
+
+- Re-run `pnpm exec astro-sveltia-pages init:i18n` in every consumer repo and
+  commit the three regenerated files (template `0.4.2`). No Secret, CMS config
+  or frontmatter changes are needed.
+- The `<lang>.json` files in the `translation-logs-*` artifact are translation
+  caches (source fragment → translation), useful for completeness and
+  phrase-level quality checks; `{}` means zero strings for that locale. The
+  final markdown files live in the per-locale folders, not in the artifact.
+
+## 0.4.1
+
+### Fixed
+
+- **The translation engine never received the DeepSeek credentials and silently
+  fell back to GitHub Models.** `pelikhan/action-continuous-translation@v0.2.11`
+  exposes `openai_api_key`, `openai_api_base` and `model_alias` as action inputs,
+  which GitHub injects into the container as `INPUT_OPENAI_API_KEY`, etc. The
+  bundled GenAIScript 2.3.9, however, reads the OpenAI provider from
+  **unprefixed** `OPENAI_API_KEY` / `OPENAI_API_BASE` and model aliases from
+  `GENAISCRIPT_MODEL_<ID>`. With only `with:` inputs present,
+  `host.resolveLanguageModel('translation')` found no usable provider and
+  `genaisrc/src/models.mts` fell back to its hard-coded default
+  `github:openai/gpt-4o`. No `github_token` was supplied either, so all 15
+  locales logged `GitHub authentication required`, zero translated files were
+  written, and genaiscript still printed `success` with exit code 0 — the
+  workflow only failed later at `Verify translations were produced` with a
+  misleading "15 missing translations / check the API key" message.
+  Real symptom (a consumer repo, 2026-11-06): `Error connecting to translation model
+github:openai/gpt-4o: GitHub authentication required`.
+- The translate step now injects `OPENAI_API_KEY`, `OPENAI_API_BASE`,
+  `GENAISCRIPT_DEFAULT_MODEL`, `GENAISCRIPT_MODEL_TRANSLATION` and
+  `GENAISCRIPT_MODEL_VALIDATION` through step-level `env:` (which Docker actions
+  do forward verbatim). The `with:` inputs remain for forward compatibility but
+  are no longer the source of truth.
+- Added `env.TRANSLATION_MODEL` (default `deepseek-flash`) and
+  `env.OPENAI_API_BASE` so a retired model name can be changed in one place.
+- Added a **Preflight translation credentials** step: fails immediately on a
+  missing/invalid `DEEPSEEK_API_KEY` (HTTP 401/403 from `/models`), logs the
+  configured model and endpoint, and warns when the model is absent from the
+  provider's model list — instead of discovering a provider misconfiguration
+  only after 15 failed locale runs.
+- Failure output in `Verify translations were produced` and the auto-created
+  issue now point at the preflight step and the `github:openai/gpt-4o` fallback
+  signature first, rather than suggesting the API key as the default suspect.
+
+### Migration
+
+- Re-run `pnpm exec astro-sveltia-pages init:i18n` in every consumer repository
+  and commit the three regenerated files (template version `0.4.1`). No CMS
+  config, frontmatter or secret changes are required: `DEEPSEEK_API_KEY` stays
+  exactly where it is.
+- If DeepSeek renames its models, change `env.TRANSLATION_MODEL` and re-run the
+  workflow; the preflight step prints the available model ids.
+
+## 0.4.0
+
+### Breaking changes
+
+- **Translation is now opted into per file, not per collection.** The workflow
+  no longer inspects CMS collections at all: `on.push.paths` is a single
+  wildcard (`<content-root>/**/en/**`) covering every collection, and detect
+  keeps only EN files whose frontmatter contains `autoTranslate: true`. An EN
+  edit without that flag is an ordinary edit — no translation runs. Edits to
+  non-EN locale files never trigger the workflow, so CMS-side translation
+  edits are safe.
+- `env.SKIP_COLLECTIONS` is gone from the generated workflow, and the
+  `--collections` / `--skip-collections` CLI flags are removed. Collections no
+  longer need `i18n: { save_all_locales: false, ... }` for this integration.
+- **The default flipped to opt-in.** Files that used `autoTranslate: false`
+  (an opt-out flag in 0.3.x) are now skipped unless the value is `true`.
+
+### Added
+
+- `env.OVERWRITE_MODE`: `all` (default) overwrites existing target-language
+  files on every flagged EN change; `missing` only writes files that do not
+  exist yet.
+- A target-language file with `translateLock: true` in its frontmatter is never
+  overwritten in either mode — that locale stays with the CMS.
+- detect logs a concrete reason for every skipped EN file (no flag / draft /
+  template) and prints the counts in `::warning::` annotations when nothing is
+  left, so a zero-file run is never silent.
+
+### Fixed
+
+- The entire class of 0.3.7/0.3.8 collection-parsing bugs is gone: phantom
+  `media_folder:` entries, a translated collection's name leaking into the skip
+  list, and a trailing global `i18n` block (or a comment mentioning
+  `initial_locales`) misclassifying the last collection. There is no collection
+  parsing left in the CLI.
+
+### Migration
+
+1. Upgrade and re-run `pnpm exec astro-sveltia-pages init:i18n` in every
+   consumer repository; commit the three regenerated files (template `0.4.0`).
+2. Add a boolean field to every CMS collection's `fields` — and to
+   `_template.md`, so new entries default to off — so editors can toggle it:
+   `{ label: 'Auto-translate', name: 'autoTranslate', widget: 'boolean', default: false, i18n: 'duplicate' }`.
+3. Existing EN files are **not** translated until `autoTranslate: true` is set
+   on them. Do not enable the flag repository-wide in one go; batch backfills
+   with `workflow_dispatch` + `force` + `scope`.
+4. If some locales are human-maintained, use `OVERWRITE_MODE: "missing"` or add
+   `translateLock: true` to those files. Otherwise every EN edit on a flagged
+   file regenerates and overwrites all target locales.
+
+---
+
 ## 0.3.7
 
 ### Fixed
@@ -52,7 +357,7 @@ section below.
 ## 0.3.6
 
 Bug-fix release for the _upgrade detection_ introduced in 0.3.5. A real CI log
-from a consumer repository (`nextcharm`, run `42170827866`, 2026-11-06) showed
+from a consumer repository (run `<run-id>`, 2026-11-06) showed
 that a site can install 0.3.5 and still run the committed **0.3.4** workflow
 snapshot. The resulting failure was indistinguishable from an API-key problem.
 
