@@ -8,11 +8,15 @@ export const LOG_PREFIX = "[astro-sveltia-pages]";
  * Minimal shape the package needs for a Sveltia collection. Any additional
  * Sveltia collection option (e.g. `create`, `slug`, `i18n`, `media_folder`)
  * is passed through to the generated config unchanged.
+ *
+ * Either `folder` (one file per entry) or `file` (a single JSON array holding
+ * all entries) is required — mirroring Sveltia's own entry collection shape.
  */
 export type SveltiaCollection = {
     name: string;
     label?: string;
-    folder: string;
+    folder?: string;
+    file?: string;
     fields: unknown[];
 } & Record<string, unknown>;
 
@@ -53,7 +57,7 @@ export type SveltiaPagesOptions = {
     backendName?: string;
     /**
      * Sveltia CMS version loaded from unpkg, without the leading `@`.
-     * Default: `0.256.1` (pinned; previously `latest`).
+     * Default: `0.270.0` (pinned; previously `latest`).
      */
     sveltiaVersion?: string;
     /**
@@ -62,9 +66,9 @@ export type SveltiaPagesOptions = {
      */
     extraConfig?: Record<string, unknown>;
     /**
-     * Deployment platform of the GitHub OAuth proxy: `cloudflare` (default)
-     * or `edgeone`. It selects the function template and the dashboard the
-     * environment variables are configured in.
+     * Deployment platform of the GitHub OAuth proxy: `cloudflare` (default),
+     * `edgeone`, `vercel`, `netlify` or `deno`. It selects the function
+     * template and the dashboard the environment variables are configured in.
      */
     platform?: PlatformName;
     /**
@@ -124,7 +128,9 @@ export type SveltiaPagesOptions = {
     slug?: Record<string, unknown>;
     /**
      * Absolute URL or path to the logo shown on the entrance page and as the
-     * favicon. Maps to the Sveltia `logo_url` config key.
+     * favicon. Forwarded as `logo: { src }` — Sveltia's `logo_url` key is
+     * deprecated (superseded by `logo.src`). Prefer the `logo` option for
+     * extra options such as `header`.
      */
     logoUrl?: string;
     /**
@@ -181,8 +187,11 @@ export function validateOptions(options: SveltiaPagesOptions): void {
             fail(`collections[${index}].name is required.`);
         }
 
-        if (!isNonEmptyString(collection.folder)) {
-            fail(`collections[${index}].folder is required.`);
+        if (
+            !isNonEmptyString(collection.folder) &&
+            !isNonEmptyString(collection.file)
+        ) {
+            fail(`collections[${index}].folder or file is required.`);
         }
 
         if (!Array.isArray(collection.fields)) {
@@ -215,6 +224,13 @@ export function validateOptions(options: SveltiaPagesOptions): void {
 
     if (options.logo && !isNonEmptyString(options.logo.src)) {
         fail('"logo.src" must be a non-empty string.');
+    }
+
+    if (options.logo && options.logoUrl !== undefined) {
+        fail(
+            '"logo" and "logoUrl" are mutually exclusive: both control the site logo. ' +
+                'Pass "logo: { src, ... }" (recommended) or "logoUrl" alone.',
+        );
     }
 
     if (options.backendName !== undefined && !isNonEmptyString(options.backendName)) {
@@ -276,13 +292,18 @@ export function validateOptions(options: SveltiaPagesOptions): void {
         fail('"extraConfig" must be an object.');
     }
 
-    if (
-        options.platform !== undefined &&
-        options.platform !== "cloudflare" &&
-        options.platform !== "edgeone"
-    ) {
+    const ALLOWED_PLATFORMS: ReadonlySet<string> = new Set([
+        "cloudflare",
+        "edgeone",
+        "vercel",
+        "netlify",
+        "deno",
+    ]);
+
+    if (options.platform !== undefined && !ALLOWED_PLATFORMS.has(options.platform)) {
         fail(
-            `"platform" must be "cloudflare" or "edgeone" (got ${JSON.stringify(options.platform)}).`,
+            `"platform" must be one of cloudflare, edgeone, vercel, netlify, deno ` +
+                `(got ${JSON.stringify(options.platform)}).`,
         );
     }
 

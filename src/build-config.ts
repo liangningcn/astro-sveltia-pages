@@ -12,7 +12,7 @@ export const DEFAULT_BACKEND_NAME = "github";
  * drift. Previously `"latest"`, which pulled untested releases at build time
  * and was not reproducible.
  */
-export const DEFAULT_SVELTIA_VERSION = "0.256.1";
+export const DEFAULT_SVELTIA_VERSION = "0.270.0";
 
 /**
  * Maps first-class integration options to their canonical Sveltia config keys.
@@ -33,7 +33,6 @@ export const PROMOTED_OPTIONS: ReadonlyArray<
     ["fieldDefaults", "field_defaults"],
     ["output", "output"],
     ["slug", "slug"],
-    ["logoUrl", "logo_url"],
 ];
 
 export type BuildCmsConfigResult = {
@@ -62,12 +61,41 @@ function stripTrailingSlash(url: string): string {
     return url.replace(/\/+$/, "");
 }
 
+/**
+ * Validates an explicit `siteUrl` just like Astro's `site` is validated by
+ * {@link toOrigin}. Previously the option was only trimmed, so a typo such as
+ * `"not a url"` silently produced an invalid CMS `base_url`/`site_url` that
+ * broke the OAuth redirect at runtime instead of failing the build.
+ */
+function toValidatedSiteUrl(siteUrl: string): string {
+    const trimmed = siteUrl.trim();
+    let parsed: URL;
+
+    try {
+        parsed = new URL(trimmed);
+    } catch (cause) {
+        throw new Error(
+            `${LOG_PREFIX} "siteUrl" is not a valid URL (got ${JSON.stringify(siteUrl)}). ` +
+                `Pass an absolute http(s) URL such as https://example.com.`,
+            { cause },
+        );
+    }
+
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+        throw new Error(
+            `${LOG_PREFIX} "siteUrl" must use http or https (got "${parsed.protocol}").`,
+        );
+    }
+
+    return stripTrailingSlash(trimmed);
+}
+
 function resolveSiteUrl(
     options: Pick<SveltiaPagesOptions, "siteUrl">,
     astroSite: string | URL | undefined,
 ): string {
     if (options.siteUrl) {
-        return stripTrailingSlash(options.siteUrl.trim());
+        return toValidatedSiteUrl(options.siteUrl);
     }
 
     if (
@@ -125,6 +153,11 @@ export function buildCmsConfig(
 
     if (options.logo) {
         config.logo = options.logo;
+    } else if (options.logoUrl) {
+        // `logo_url` is deprecated in Sveltia (superseded by `logo.src`);
+        // forward the option to the new key so the generated config stays
+        // warning-free on current Sveltia versions.
+        config.logo = { src: options.logoUrl };
     }
 
     config.collections = options.collections;

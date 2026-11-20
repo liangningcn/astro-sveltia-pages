@@ -10,6 +10,208 @@ section below.
 
 ---
 
+## 0.6.3
+
+### Fixed
+
+- **`siteUrl` now validated as a URL at build time.** Previously the option was
+  only trimmed, so a typo such as `"not a url"` silently produced an invalid
+  CMS `base_url`/`site_url` that broke the OAuth redirect at runtime. An
+  explicit `siteUrl` is now parsed with `new URL()` and required to be an
+  absolute `http`/`https` URL (e.g. `http://localhost:4321` is accepted for
+  local development); invalid values fail the build with a prefixed error.
+- **Script-breaking characters in the OAuth token handover are escaped.** The
+  inline `<script>` string literal now escapes `U+2028` (line separator) and
+  `U+2029` (paragraph separator) in addition to `<`, `>` and `&`. These
+  characters are valid inside JSON strings but act as line terminators in some
+  JavaScript engines when embedded in a `<script>` block, which could break the
+  handover script or create an injection surface. All five are emitted as
+  unicode escape sequences (`\u003c`, `\u003e`, `\u0026`, `\u2028`, `\u2029`).
+- **Test race fix in raw-loader watcher test.** The `unlink` handler call was
+  missing `await`, so assertions could run before the async deletion settled.
+
+### Migration
+
+No action required. Re-running `init:i18n` is recommended after upgrading so
+the i18n template stamp matches `0.6.3`.
+
+---
+
+## 0.6.2
+
+### Added
+
+- **OAuth proxy support for Vercel, Netlify and Deno Deploy.** The auth
+  function now ships platform-specific entry templates for all five supported
+  runtimes. The `init` command gains three new `--platform` values:
+
+    - `vercel` → `api/auth.js` (Vercel Edge Function, `process.env`, client IP
+      from `x-vercel-forwarded-for` / `x-vercel-ip`).
+    - `netlify` → `netlify/edge-functions/auth.js` (Netlify Edge Function,
+      `context.env` / `Netlify.env` / `process.env`, client IP from
+      `context.ip` / `context.geo.ip`; `x-forwarded-for` is deliberately
+      ignored).
+    - `deno` → `serve.js` at the project root (Deno Deploy, `Deno.env.get()`,
+      client IP from `x-forwarded-for` with the documented caveat that Deno
+      Deploy exposes no trusted runtime IP).
+
+    The auto-detecting `auth.js` template (Cloudflare + EdgeOne) is unchanged.
+    Platform detection priority (most specific first): EdgeOne (`request.eo`)
+    → Netlify (`Netlify` global / `context.site` / `context.ip` / `context.geo`)
+    → Deno (`Deno` global) → Vercel (`x-vercel-*` headers) → Cloudflare
+    (`CF-Connecting-IP`) → Cloudflare fallback.
+
+    The `PlatformAdapter.getClientIp` signature now accepts an optional
+    `PlatformContext` so Netlify can read the IP from the runtime context
+    instead of a forgeable header. Existing adapters ignore the new parameter.
+
+### Migration
+
+- No breaking changes for existing Cloudflare / EdgeOne deployments. The
+  `auth.js` template and its `onRequest(context, env)` entry shape are
+  unchanged; only the new platform templates (`vercel-auth.js`,
+  `netlify-auth.js`, `deno-auth.js`) are added.
+- The `platform` option / `--platform` flag now accepts `vercel`, `netlify`
+  and `deno` in addition to `cloudflare` and `edgeone`.
+- The i18n template version stamp is bumped to `0.6.2`; re-run
+  `pnpm exec astro-sveltia-pages init:i18n` in each consumer repo and commit
+  the three regenerated snapshots.
+
+## 0.6.1
+
+### Fixed
+
+- **Raw collections no longer react to watcher events from other collections.**
+  Astro shares one dev-server watcher across all collections; the `raw` loader
+  previously accepted any changed file with a matching extension, regardless
+  of directory. With two collections sharing an extension (e.g. `.txt`), a
+  change in one could be written into the other's store under a `../`-prefixed
+  id. Events are now filtered to paths actually inside the collection's base
+  folder, matching `glob()`'s behavior. Build-time loads were never affected.
+- Corrected the documented `format` / `extension` precedence: an explicit
+  `format` wins and determines how files are parsed; `extension` only overrides
+  the file suffix (and infers the format when `format` is omitted).
+
+### Migration
+
+- No breaking changes. Bump and reinstall; the version stamp used by
+  `init:i18n --check` moves to `0.6.1`, so re-run
+  `pnpm exec astro-sveltia-pages init:i18n` in each site repository and commit
+  the three regenerated snapshots.
+
+## 0.6.0
+
+### Added
+
+- **The `raw` format is now supported** for folder collections. Sveltia's
+  `raw` format stores each entry as a whole plain-text file (`.astro`, `.txt`,
+  `.json`, `.xml`, `.csv`, …) with no frontmatter; the entire file content is
+  loaded into the single `body` field. A dedicated loader reads these files as
+  UTF-8 and injects `{ body: content }` through the normal `parseData` path, so
+  field transforms and the Zod schema still apply. It supports nested folders,
+  extension filtering, digest-based change detection, dev-server hot reload,
+  deletion cleanup, and i18n `multiple_folders` locales just like other folder
+  collections. The default extension for `raw` is `txt` (override with
+  `extension`). `raw` on a file collection is rejected, since a file collection
+  is a JSON array rather than raw text.
+- `logoUrl` is now forwarded as `logo: { src }`: Sveltia deprecated the
+  top-level `logo_url` config key (superseded by `logo.src`). The public option
+  name is unchanged; setting both `logo` and `logoUrl` is now rejected as
+  mutually exclusive.
+
+### Changed
+
+- The `json-frontmatter` format now fails fast with a clear, actionable error
+  pointing to a `json` folder collection (previously it reached the parser and
+  failed less helpfully). It remains unsupported — Astro's built-in glob parser
+  only recognizes `---` and `+++`, not `{ }`.
+- Documented Sveltia behavior changes to be aware of when bumping
+  `sveltiaVersion`: `sanitize_preview` defaults to `true` since Sveltia
+  v0.105.0, and collection-level `slug_length` is deprecated in favor of the
+  global `slug: { maxlength }`.
+- The i18n template version is bumped to **0.6.0** per the project convention
+  of tracking the package version, so site repositories get an unambiguous
+  upgrade signal (no i18n template content changed).
+
+### Migration
+
+- **No breaking changes.** Existing collections continue to work unchanged.
+  To use `raw`, set `format: "raw"` on a folder collection (and optionally
+  `extension` for the text file suffix); define a single `body` field in the
+  collection's `fields`, as Sveltia requires for `raw`.
+- After upgrading, re-run `pnpm exec astro-sveltia-pages init:i18n` in every
+  site repository and commit the three regenerated snapshots; the template
+  version stamp moves to `0.6.0`, so `init:i18n --check` gates stale templates.
+
+## 0.5.0
+
+### Added
+
+- **Multi-format content loader.** `sveltiaLoader` now supports every entry
+  storage format Sveltia CMS can configure, not just Markdown folders:
+    - folder collections with plain data files — `json`, `yaml`/`yml`, `toml`
+      (one file per entry);
+    - folder collections with frontmatter Markdown — `frontmatter` (the
+      default), `yaml-frontmatter`, `toml-frontmatter`;
+    - file collections (`file`) — a single JSON array holding all entries,
+      loaded as entries whose ID is the 0-based array index (matching Sveltia's
+      position-based slugs).
+      The Zod schema is still generated from the CMS `fields` regardless of
+      format; the `body` field is excluded only for frontmatter formats, as
+      before. Existing Markdown folder collections behave exactly as before —
+      zero change for current users.
+- `resolveFormat()` normalizes the `yml` format alias (`yml` and `yaml` are
+  the same format) and infers the format from the extension when it is
+  omitted, matching Sveltia's own semantics.
+
+### Changed
+
+- **`@sveltia/cms` pinned to `0.270.0`** (was `^0.256.1`), and
+  `DEFAULT_SVELTIA_VERSION` raised from `0.256.1` to `0.270.0`. The CMS UI
+  loaded from unpkg now matches the `@sveltia/cms` type definitions used at
+  build time, removing the previous type/runtime drift.
+- Same-major dependency bumps that stay within each package's current major:
+  `astro` `^7.4.13`, `vitest` `^4.1.12`, `js-yaml` `^4.3.2`,
+  `zod-to-ts` `^2.1.0`, `@types/node` `^26.6.6`. `typescript` 6.0.3 is
+  already the latest 6.x; `bumpp` and `@typescript/native-preview` are
+  unchanged (higher-major / preview risk).
+- `SveltiaCollection` now accepts `folder` **or** `file` (plus `fields`);
+  the integration's startup validation no longer rejects file-backed entry
+  collections. The `glob()` loader is reused for folder collections and
+  Astro's built-in `file()` loader is reused (with a parser that keys the
+  array by index) for file collections, so no parsing logic is duplicated.
+- The i18n template version is bumped to **0.5.0** so site repositories get
+  an unambiguous upgrade signal, even though no i18n template content
+  changed in this release.
+
+### Limitations (documented in both READMEs)
+
+- `json-frontmatter` is **not** supported: Astro's built-in glob parser only
+  recognizes `---` and `+++` delimiters, not `{ }`. Use a `json` folder
+  collection (one `.json` file per entry) instead — that path is fully
+  supported.
+- The `raw` format throws: Astro has no built-in parser for raw text files.
+  Register a custom content entry type for the extension first if you need it.
+- The `locale` option is not supported for file collections (all locales live
+  in the same JSON array) and throws when passed.
+- `files`-style collections (a list of unrelated files, each with its own
+  fields), `{{locale}}` folder placeholders, and top-level list/key-value
+  storage (`root: true`) remain rejected.
+
+### Migration
+
+- **No CMS config, frontmatter or secret changes are required.** Existing
+  Markdown folder collections continue to work unchanged — this release is
+  additive.
+- To use a new format, set `format` (and optionally `extension`) on the
+  collection, or point it at `file` for a single JSON array. See the
+  "Content Loader" section of either README for a format table and examples.
+- After upgrading, re-run `pnpm exec astro-sveltia-pages init:i18n` in every
+  site repository and commit the three regenerated snapshots; the template
+  version stamp moves to `0.5.0`, so `init:i18n --check` gates stale templates
+  in CI. The template content itself is unchanged — this is the standard
+  post-upgrade step, not a workflow migration.
+
 ## 0.4.9
 
 ### Changed

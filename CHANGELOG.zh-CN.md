@@ -8,6 +8,100 @@ English documentation: [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
+## 0.6.3
+
+### 修复
+
+- **构建期校验 `siteUrl` 是否为合法 URL。** 此前该选项仅做 `trim()`，typo（如 `"not a url"`）会静默生成无效的 CMS `base_url`/`site_url`，导致运行时 OAuth 重定向失败。现在显式 `siteUrl` 会用 `new URL()` 解析并要求为 `http`/`https` 绝对地址（本地开发可用 `http://localhost:4321`）；非法值会在构建时报带前缀的错误并中止。
+- **转义 OAuth 令牌回传脚本中的行终止符。** 内联 `<script>` 字符串字面量现在除 `<`、`>`、`&` 外，额外转义 `U+2028`（行分隔符）与 `U+2029`（段落分隔符）。这两个字符在 JSON 字符串中合法，但嵌入 `<script>` 块时会被部分 JS 引擎视为行终止符，可能破坏回传脚本或形成注入面。五个字符均以 unicode 转义序列输出（`\u003c`、`\u003e`、`\u0026`、`\u2028`、`\u2029`）。
+- **修复 raw-loader watcher 测试的竞态。** `unlink` 处理器调用缺少 `await`，断言可能在异步删除完成前执行。
+
+### 迁移
+
+无需操作。升级后建议重跑一次 `init:i18n` 使 i18n 模板版本戳与 `0.6.3` 一致。
+
+---
+
+## 0.6.2
+
+### 新增
+
+- **OAuth 代理支持 Vercel、Netlify 与 Deno Deploy。** 认证函数现可为全部五个已支持运行时生成平台专属入口模板。`init` 命令新增三个 `--platform` 取值：
+
+    - `vercel` → `api/auth.js`（Vercel Edge Function，`process.env`，客户端 IP 来自 `x-vercel-forwarded-for` / `x-vercel-ip`）。
+    - `netlify` → `netlify/edge-functions/auth.js`（Netlify Edge Function，`context.env` / `Netlify.env` / `process.env`，客户端 IP 来自 `context.ip` / `context.geo.ip`；故意忽略 `x-forwarded-for`）。
+    - `deno` → 项目根目录 `serve.js`（Deno Deploy，`Deno.env.get()`，客户端 IP 来自 `x-forwarded-for`，并附文档说明 Deno Deploy 不暴露可信运行时 IP 的注意事项）。
+
+    自动检测的 `auth.js` 模板（Cloudflare + EdgeOne）保持不变。平台检测优先级（最具体者优先）：EdgeOne（`request.eo`）→ Netlify（`Netlify` 全局对象 / `context.site` / `context.ip` / `context.geo`）→ Deno（`Deno` 全局对象）→ Vercel（`x-vercel-*` 请求头）→ Cloudflare（`CF-Connecting-IP`）→ Cloudflare 兜底。
+
+    `PlatformAdapter.getClientIp` 签名新增可选的 `PlatformContext` 参数，使 Netlify 能从运行时上下文读取 IP 而非可伪造的请求头。既有适配器忽略该参数。
+
+### 迁移
+
+- 对既有 Cloudflare / EdgeOne 部署无破坏性变更。`auth.js` 模板及其 `onRequest(context, env)` 入口形态不变；仅新增三个平台模板（`vercel-auth.js`、`netlify-auth.js`、`deno-auth.js`）。
+- `platform` 配置项 / `--platform` 标志现在接受 `vercel`、`netlify`、`deno`，原有 `cloudflare`、`edgeone` 保持不变。
+- i18n 模板版本戳升至 `0.6.2`；需在各站点仓库重跑 `pnpm exec astro-sveltia-pages init:i18n` 并提交三份重新生成的快照。
+
+## 0.6.1
+
+### 修复
+
+- **raw 集合不再响应其他集合的文件变更事件。** Astro 开发服务器的所有集合共用一个 watcher；此前 raw loader 只要遇到后缀匹配的文件变化就处理，不校验目录。当两个集合共用同一后缀（如 `.txt`）时，修改其中一个集合的文件可能被以 `../` 开头的 id 写入另一个集合的 store。现在事件会先过滤出真正位于本集合 base 目录下的路径，与 `glob()` 的行为一致。构建时加载不受影响。
+- 修正文档中 `format` / `extension` 的优先级说明：显式 `format` 优先并决定文件解析方式；`extension` 仅覆盖文件后缀（省略 `format` 时用于推断格式）。
+
+### 迁移
+
+- 无破坏性变更。升级并重新安装即可；`init:i18n --check` 使用的版本戳升至 `0.6.1`，需在每个站点仓库重跑 `pnpm exec astro-sveltia-pages init:i18n` 并提交三份重新生成的快照。
+
+## 0.6.0
+
+### 新增
+
+- **`raw` 格式现已支持** folder 集合。Sveltia 的 `raw` 格式把每条条目存为一个完整的纯文本文件（`.astro`、`.txt`、`.json`、`.xml`、`.csv` 等），无 frontmatter；整个文件内容加载到唯一的 `body` 字段。专用 loader 以 UTF-8 读取这些文件，并通过常规的 `parseData` 链路注入 `{ body: content }`，因此字段变换与 Zod schema 照常生效。它与其他 folder 集合一样支持嵌套目录、扩展名过滤、基于 digest 的变更检测、dev 服务器热更新、删除清理，以及 i18n `multiple_folders` 多语言。`raw` 的默认扩展名为 `txt`（可用 `extension` 覆盖）。file 集合上使用 `raw` 会被拒绝，因为 file 集合存放的是 JSON 数组而非纯文本。
+- `logoUrl` 现转发为 `logo: { src }`：Sveltia 已废弃顶层 `logo_url` 配置键（由 `logo.src` 取代）。公开选项名不变；同时设置 `logo` 与 `logoUrl` 现在会因互斥而报错。
+
+### 变更
+
+- `json-frontmatter` 格式现在会快速报错，并给出明确指引——建议改用 `json` folder 集合（此前该格式会走到解析器才失败，提示不够友好）。该格式仍不受支持——Astro 内置 glob 解析器只识别 `---` 与 `+++`，不识别 `{ }`。
+- 补充文档说明升级 `sveltiaVersion` 时需留意的 Sveltia 行为变化：自 Sveltia v0.105.0 起 `sanitize_preview` 默认为 `true`，集合级 `slug_length` 已废弃、改用全局 `slug: { maxlength }`。
+- i18n 模板版本按项目惯例升至 **0.6.0**，与包版本保持一致，为下游站点仓库提供明确的升级信号（本次未改动 i18n 模板内容）。
+
+### 迁移
+
+- **无破坏性变更。** 现有集合继续按原样工作。要使用 `raw`，在 folder 集合上设置 `format: "raw"`（可用 `extension` 指定文本文件后缀），并按 Sveltia 对 `raw` 的要求在该集合的 `fields` 里只定义一个 `body` 字段。
+- 升级后**必须在每个站点仓库重跑 `pnpm exec astro-sveltia-pages init:i18n`** 并提交三份重新生成的快照；模板版本戳升至 `0.6.0`，CI 可用 `init:i18n --check` 拦截过期模板。
+
+## 0.5.0
+
+### 新增
+
+- **Content Loader 多格式支持。** `sveltiaLoader` 现已支持 Sveltia CMS 可配置的全部条目存储格式，不再仅限 Markdown 文件夹集合：
+    - folder 集合 + 纯数据文件 —— `json`、`yaml`/`yml`、`toml`（每条一个文件）；
+    - folder 集合 + 带 frontmatter 的 Markdown —— `frontmatter`（默认值）、`yaml-frontmatter`、`toml-frontmatter`；
+    - file 集合（`file`）—— 单个 JSON 数组存放全部条目，每条作为一条条目加载，ID 为 0 起算的数组下标（与 Sveltia 按位置定义的 slug 一致）。
+      无论何种格式，Zod schema 均由 CMS 的 `fields` 自动生成；`body` 字段仅在前置 frontmatter 类格式下排除，与此前一致。现有 Markdown folder 集合行为**完全不变**，对存量用户零影响。
+- 新增 `resolveFormat()`：归一化 `yml` 别名（`yml` 与 `yaml` 是同一种格式），并在 format 省略时按扩展名推断，与 Sveltia 自身语义一致。
+
+### 变更
+
+- **`@sveltia/cms` 固定到 `0.270.0`**（原 `^0.256.1`），`DEFAULT_SVELTIA_VERSION` 由 `0.256.1` 提升至 `0.270.0`。从 unpkg 加载的 CMS UI 现与构建期使用的 `@sveltia/cms` 类型定义对齐，消除了此前的类型/运行时漂移。
+- 同 major 内的依赖升级（均停留在各自当前主版本内）：`astro` `^7.4.13`、`vitest` `^4.1.12`、`js-yaml` `^4.3.2`、`zod-to-ts` `^2.1.0`、`@types/node` `^26.6.6`。`typescript` 6.0.3 已是 6.x 最新；`bumpp` 与 `@typescript/native-preview` 不动（更高主版本 / 预览版风险）。
+- `SveltiaCollection` 现接受 `folder` **或** `file`（加 `fields`）；集成启动校验不再拒绝基于文件的 entry collection。folder 集合复用 `glob()` loader，file 集合复用 Astro 内置 `file()` loader（配一个按下标建 key 的 parser），不重复造解析逻辑。
+- i18n 模板版本升至 **0.5.0**，为下游站点仓库提供明确的升级信号；本次未改动 i18n 模板内容。
+
+### 限制（中英 README 均已注明）
+
+- **不支持 `json-frontmatter`**：Astro 内置 glob 解析器只识别 `---` 与 `+++` 分隔符，不识别 `{ }`。需要 JSON 数据请改用 `json` 的 folder 集合（每条一个 `.json` 文件），该路径完全可用。
+- `raw` 格式会报错：Astro 没有内置的纯文本解析器。如有需要，请先为对应扩展名注册自定义 content entry type。
+- file 集合不支持 `locale` 参数（所有语言都存放在同一个 JSON 数组里），传入会报错。
+- `files` 形式的集合（多个互不相关、各有一组字段的文件）、`{{locale}}` 文件夹占位符、顶层列表 / 键值存储（`root: true`）仍被拒绝。
+
+### 迁移
+
+- **无需改动 CMS 配置、frontmatter 或 Secret。** 现有 Markdown folder 集合继续按原样工作——本次升级为纯增量。
+- 要使用新格式，在集合上设置 `format`（可选 `extension`），或用 `file` 指向单个 JSON 数组。格式表与示例见任一 README 的「Content Loader」章节。
+- 升级后**必须在每个站点仓库重跑 `pnpm exec astro-sveltia-pages init:i18n`** 并提交三份重新生成的快照；模板版本戳升至 `0.5.0`，CI 可用 `init:i18n --check` 拦截过期模板。模板内容本身未变——这只是标准升级步骤，不涉及工作流迁移。
+
 ## 0.4.9
 
 ### 变更

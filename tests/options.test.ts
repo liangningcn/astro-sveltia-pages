@@ -26,13 +26,24 @@ describe("validateOptions — collections", () => {
         );
     });
 
-    it("rejects a collection without folder", () => {
+    it("rejects a collection without folder or file", () => {
         expect(() =>
             validateOptions({
                 ...validOptions,
                 collections: [{ name: "posts", fields: [] } as never],
             }),
-        ).toThrow(/\[astro-sveltia-pages\].*collections\[0\]\.folder/);
+        ).toThrow(/\[astro-sveltia-pages\].*collections\[0\]\.folder or file/);
+    });
+
+    it("accepts a file collection (file instead of folder)", () => {
+        expect(() =>
+            validateOptions({
+                ...validOptions,
+                collections: [
+                    { name: "links", file: "src/data/links.json", fields: [] } as never,
+                ],
+            }),
+        ).not.toThrow();
     });
 
     it("rejects a collection without a fields array", () => {
@@ -98,6 +109,25 @@ describe("validateOptions — scalars", () => {
         expect(() => validateOptions({ ...validOptions, logo: {} as never })).toThrow(
             /\[astro-sveltia-pages\].*"logo\.src"/,
         );
+    });
+
+    it("rejects logo and logoUrl set together (both control the site logo)", () => {
+        expect(() =>
+            validateOptions({
+                ...validOptions,
+                logo: { src: "/logo.svg" },
+                logoUrl: "https://example.com/logo.svg",
+            }),
+        ).toThrow(/\[astro-sveltia-pages\].*"logo" and "logoUrl".*mutually exclusive/);
+    });
+
+    it("accepts logoUrl alone (forwarded as logo.src)", () => {
+        expect(() =>
+            validateOptions({
+                ...validOptions,
+                logoUrl: "https://example.com/logo.svg",
+            }),
+        ).not.toThrow();
     });
 
     it("accepts a fully populated options object", () => {

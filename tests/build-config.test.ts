@@ -64,6 +64,29 @@ describe("buildCmsConfig — defaults", () => {
             /\[astro-sveltia-pages\].*not a valid URL/,
         );
     });
+
+    it("throws a prefixed error when siteUrl is not a valid URL", () => {
+        expect(() =>
+            buildCmsConfig({ ...baseOptions, siteUrl: "not a url" }, undefined),
+        ).toThrow(/\[astro-sveltia-pages\].*"siteUrl".*not a valid URL/);
+    });
+
+    it("rejects a non-http(s) siteUrl", () => {
+        expect(() =>
+            buildCmsConfig({ ...baseOptions, siteUrl: "ftp://example.com" }, undefined),
+        ).toThrow(/\[astro-sveltia-pages\].*"siteUrl".*http or https/);
+    });
+
+    it("accepts an explicit http localhost siteUrl for local development", () => {
+        const { config } = buildCmsConfig(
+            { ...baseOptions, siteUrl: "http://localhost:4321/" },
+            undefined,
+        );
+
+        expect((config.backend as Record<string, unknown>)["base_url"]).toBe(
+            "http://localhost:4321",
+        );
+    });
 });
 
 describe("buildCmsConfig — r2", () => {
@@ -106,6 +129,32 @@ describe("buildCmsConfig — r2", () => {
         );
 
         expect(JSON.stringify(config)).not.toContain("secret_access_key");
+    });
+});
+
+describe("buildCmsConfig — logo", () => {
+    it("forwards logoUrl to the modern logo.src key, not the deprecated logo_url", () => {
+        const { config } = buildCmsConfig(
+            { ...baseOptions, logoUrl: "https://example.com/logo.svg" },
+            "https://example.com",
+        );
+
+        const raw = config as Record<string, unknown>;
+        expect(raw["logo"]).toEqual({ src: "https://example.com/logo.svg" });
+        expect(raw["logo_url"]).toBeUndefined();
+        expect(JSON.stringify(config)).not.toContain("logo_url");
+    });
+
+    it("forwards the logo object as-is", () => {
+        const { config } = buildCmsConfig(
+            { ...baseOptions, logo: { src: "/logo.svg", header: false } },
+            "https://example.com",
+        );
+
+        expect((config as Record<string, unknown>)["logo"]).toEqual({
+            src: "/logo.svg",
+            header: false,
+        });
     });
 });
 
