@@ -288,8 +288,13 @@ export function validateOptions(options: SveltiaPagesOptions): void {
         fail('"publishMode" must be a string or an object.');
     }
 
-    if (options.extraConfig !== undefined && typeof options.extraConfig !== "object") {
-        fail('"extraConfig" must be an object.');
+    if (
+        options.extraConfig !== undefined &&
+        (typeof options.extraConfig !== "object" ||
+            options.extraConfig === null ||
+            Array.isArray(options.extraConfig))
+    ) {
+        fail('"extraConfig" must be a plain object (not null or an array).');
     }
 
     const ALLOWED_PLATFORMS: ReadonlySet<string> = new Set([

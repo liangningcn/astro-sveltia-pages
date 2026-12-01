@@ -152,7 +152,7 @@ astro build
 
 ### 身份认证（GitHub OAuth）
 
-本包不自行托管 OAuth 端点，而是直接提供真实部署所用的边缘函数。OAuth 逻辑（state 签名、令牌交换、`postMessage` 回传）与平台无关，只有运行时访问器不同，因此同一套实现可在 Cloudflare Pages、EdgeOne Pages、Vercel、Netlify 与 Deno Deploy 上运行。`init` 命令生成的模板会按请求自动判定平台，单一代码包即可服务全部已支持平台。
+本包不自行托管 OAuth 端点，而是直接提供真实部署所用的边缘函数。OAuth 逻辑（state 签名、令牌交换、`postMessage` 回传）与平台无关，只有运行时访问器不同，因此同一套实现可在 Cloudflare Pages、EdgeOne Pages、Vercel、Netlify 与 Deno Deploy 上运行。`init` 命令会根据 `--platform` 参数（默认 `cloudflare`）复制对应平台的模板；Cloudflare 与 EdgeOne 共用同一份按请求自动判定平台的 bundle。
 
 > **安全说明：** 自 0.3.0 起，GitHub 令牌**仅**回传至配置的 `CMS_ORIGIN`（`https`，本地开发可为 `http://localhost`）—— 绝不会回传至 `"*"`。打开认证弹窗的攻击页面无法接收该令牌。接收方 CMS 仍须校验 `event.origin === CMS_ORIGIN`。`CMS_ORIGIN` 为**必填**项；缺失或无效时认证端点返回 `500`。
 
@@ -167,7 +167,7 @@ astro build
     该命令会：
 
     - 将 OAuth 模板复制到 `functions/auth.js`（若文件已存在则绝不覆盖，并以非零状态退出并提示）；
-    - 向 `.env.example` 追加 `GITHUB_CLIENT_ID`、`GITHUB_CLIENT_SECRET`、`ENVIRONMENT` 和 `SITE_URL`（已存在的键会被跳过，绝不重复）；
+    - 向 `.env.example` 追加 `GITHUB_CLIENT_ID`、`GITHUB_CLIENT_SECRET`、`ENVIRONMENT`、`SITE_URL` 和 `CMS_ORIGIN`（已存在的键会被跳过，绝不重复）；
     - 打印 GitHub OAuth App 的创建步骤以及所需的回调地址（`{siteUrl}/auth`）。
 
 2. 在 <https://github.com/settings/developers> 创建 GitHub OAuth App，授权回调地址填 `{siteUrl}/auth`。
@@ -192,7 +192,7 @@ EdgeOne Pages 的部署流程相同，只有两处差异：函数位于 `edge-fu
     pnpm exec astro-sveltia-pages init --platform edgeone --site-url https://example.com
     ```
 
-    该命令将 EdgeOne 模板复制到 `edge-functions/auth.js`，并向 `.env.example` 写入同样的四个变量。默认平台为 `cloudflare`，因此 `--platform cloudflare`（或不带参数）保持原有行为。
+    该命令将 EdgeOne 模板复制到 `edge-functions/auth.js`，并向 `.env.example` 写入同样的五个变量。默认平台为 `cloudflare`，因此 `--platform cloudflare`（或不带参数）保持原有行为。
 
 2. 在 <https://github.com/settings/developers> 创建 GitHub OAuth App，授权回调地址填 **EdgeOne 域名**：`https://{your-edgeone-domain}/auth`。
 
@@ -823,7 +823,7 @@ vp test
 vp pack
 ```
 
-`vp run build:templates` 从 `src/functions` 重新生成可部署的函数模板（`templates/functions/auth.js` 与 `templates/edge-functions/auth.js`），并把 i18n 工作流模板从 `templates/i18n/` 复制到 `dist/templates/i18n/`；`vp run build` 会在打包前执行它。
+`vp run build:templates` 从 `src/functions` 重新生成可部署的函数模板（`templates/auth.js`、`templates/vercel-auth.js`、`templates/netlify-auth.js` 与 `templates/deno-auth.js`），并把 i18n 工作流模板从 `templates/i18n/` 复制到 `dist/templates/i18n/`；`vp run build` 会在打包前执行它。
 
 使用 `vp run format` 格式化代码，使用 `vp run format:check` 校验格式。格式化器配置与不支持的规则见[代码风格](docs/code-style.md)。
 

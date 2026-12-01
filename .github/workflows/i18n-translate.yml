@@ -1,59 +1,119 @@
+# astro-sveltia-pages i18n template v0.6.4
 # .github/workflows/i18n-translate.yml
 #
-# 版本: 0.3.2 (astro-sveltia-pages)
-# 方案: 选项 A —— 复用 pelikhan/action-continuous-translation 作为翻译引擎。
+# 来源: astro-sveltia-pages —— i18n 自动翻译工作流模板。
+# 由 `astro-sveltia-pages init:i18n` 生成，项目专有路径已自动填充。
 #
-# 目标: Sveltia CMS 编辑只维护英文源文件；本工作流在 EN 源变更时，
-#       增量翻译为目标语言，并“自检通过后直接发布到 main”（无需 CMS 二次操作）。
-#       通过 env.PUBLISH_MODE 可切换为开 PR 待人工合并。
+# ⚠️ 升级 astro-sveltia-pages 后必须重新运行 `pnpm exec astro-sveltia-pages init:i18n`
+#    （CLI 会自动检测旧版模板并升级，同时备份原文件）。只升级依赖不会更新本文件。
+#    0.3.6 起 detect 阶段会在 CI 内把本模板版本与 lockfile / package.json 中
+#    实际安装的包版本比对，不一致立即失败并给出修复命令；不再只依赖本地
+#    `astro dev` / `astro build` 的告警（CMS 直接 push 的用户根本看不到它）。
 #
-# ── 接入说明 ───────────────────────────────────────────────────────
-# 本仓库的 `example/` 已作为内置 dogfood 启用了上述配置，路径即默认值，
-# 无需改动即可直接验证。接入你自己的站点时改两处：
-# 1) 下方 `on.push.paths` 与 env.CONTENT_ROOT 改成你真实站点的英文源内容路径。
-#    （本例只监听 posts 集合；authors 等“不翻译”集合已在 env.SKIP_COLLECTIONS 排除。）
-# 2) Sveltia 侧配置（关键）：
-#      i18n:
-#        structure: multiple_folders   # 或 multiple_files
-#        default_locale: en
-#        save_all_locales: false       # ← 让 CMS 只提交 en 文件，CI 负责其余语言
-#    把 slug / 图片路径等“不可翻译字段”标记为 `i18n: duplicate`，
-#    它们会被原样复制、永不被送翻。
-#    不触发翻译：单篇在 frontmatter 设 `autoTranslate: false`；
-#    全局暂停：把本文件 env.AUTO_TRANSLATE 改为 "false"。
-#    自动排除：草稿（frontmatter draft:true）、模板文件（_template.md / templates 目录）
-#    在检测阶段即跳过（这些条目仍以英文发布，只是不送翻）。
-#    存量站引导：已存在的 EN 文件不会自动翻译。到 Actions → i18n-translate → Run workflow，
-#    勾选 force 并填 scope（如 posts / products）分批翻译；中断重跑会增量续翻已有译文。
-#    大站 force：自动按 env.CHUNK_SIZE 切片并行翻译，避免单次 6h 超时 / 参数溢出。
+# 方案: 复用 pelikhan/action-continuous-translation@v0.2.11 作为翻译引擎（DeepSeek 驱动）。
+#
+# 目标: 由【每篇 EN md 的 frontmatter 开关】决定是否自动翻译，与集合无关。
+#       CMS 后台编辑产品 / 博客 / 任何语言版本都不会误触发；只有 EN 文件里
+#       显式写了 `autoTranslate: true` 才会被送翻并覆盖目标语言译文。
+#       译文自检通过后直接发布到 main（PUBLISH_MODE 可改为开 PR 人工复核）。
+#
+# ⚠️ 已知坑（务必遵守，否则整次 push 的工作流 / CF 部署都会被跳过）：
+#   提交信息里绝不能出现 CI 跳过标记：如 [skip ci] / [ci skip] / skip-checks 等
+#   被方括号包裹的 skip ci / ci skip 写法。Sveltia 的 backend 也不能配置 skip_ci:true。
+#
+# ── 接入说明 ───────────────────────────────────────────────────────────
+# 1) 触发范围（GitHub 的 on.push.paths 是静态 YAML，读不到 frontmatter）：
+#      监听 `example/src/content/**/en/**`，即【所有集合】的 EN 文件。
+#      其它语言目录（/fr/ /de/ …）与 CI 自己提交的译文都不在匹配内，
+#      所以后台随意修改译文不会触发工作流，也不会形成回环。
+#      ⚠️ GitHub 的 `on.push.paths` 对【被删除】的文件同样会匹配，因此删除 / 重命名
+#      一篇 EN 文章也会启动本工作流。0.4.3 起 detect 会在读 frontmatter 前先排除
+#      磁盘上已不存在的文件，`has_files=false`，translate / publish 显示 Skipped，
+#      不再出现 "源文件不存在" 的假失败。
+#      注意：删除 EN 源文件【不会】自动删除其它语言目录下已发布的译文，
+#      如需彻底移除该文章，请连同各语言目录里的同名 md 一起提交删除。
+# 2) 单篇开关（唯一决定是否翻译）：
+#      EN 文件 frontmatter 里 `autoTranslate: true` → 送翻并覆盖目标语言译文；
+#      不写 / false → 普通修改，CI 完全不碰这篇文章。
+#      建议在 Sveltia CMS 每个集合的 fields 里加一个可视化开关：
+#        { label: '自动翻译', name: 'autoTranslate', widget: 'boolean',
+#          default: false, i18n: 'duplicate' }
+#      并写进 _template.md，让新建文章默认关闭。
+#      CMS 的 i18n.structure 仍须为 multiple_folders；slug / 图片路径等
+#      不可翻译字段标记 `i18n: duplicate`。
+# 3) 保护人工译文（可选，按需使用）：
+#      某个译文文件 frontmatter 里加 `translateLock: true` → 该语言版本
+#      永不覆盖，交给后台独占维护。或把 env.OVERWRITE_MODE 设为 "missing"，
+#      全局只补缺失译文、不碰任何已存在文件。
+# 4) 自动排除：draft:true、_template.md / templates 目录、本次 push 已删除的 EN 文件。
+#    全局暂停：env.AUTO_TRANSLATE = "false"。
+# 5) 存量站引导：到 Actions → i18n-translate → Run workflow，勾 force 并填
+#    scope 正则分批回填；只有打开开关的 EN 文件才会进入清单。
+#
+# ── 翻译缓存（i18n-translations/<lang>.json，别当普通日志删掉）─────────────
+#   pelikhan 的增量完全依赖这份「源片段 → 译文」字典：源文本没变就不调用模型、
+#   不重复计费。它有三份副本，可靠性依次递增：
+#     ① 工作目录 i18n-translations/ —— 只在本次 CI run 内存在，runner 销毁即消失；
+#     ② GitHub Actions cache（key i18n-<os>-<shard>-<run_id>，restore-keys 回退到
+#        同分片最近一次）—— 0.4.4 起拆成 restore + 显式 save，并用 always()
+#        保证「翻译成功但发布失败」时也保存，重跑不必重新付费调用模型；
+#     ③ 每分片上传的 artifact translation-logs-<run_id>-<shard> —— if: always()，
+#        失败也一定在，里面就是各语言的 <lang>.json（+ usage.jsonl），默认保留 90 天。
+#   排查「缓存还在吗」：看 translate 日志开头的 Cache not found / Cache restored，
+#   以及结尾有没有 Cache saved；没有 Cache saved 就去该 run 页面下载 ③。
+#   恢复办法：把 ③ 解压出的 *.json 放进仓库根目录 i18n-translations/ 后重跑，
+#   或在 Actions → i18n-translate → Run workflow 勾 force 重跑（命中缓存时几乎不花 token）。
+#   ⚠️ Actions cache 7 天未访问会被清理、总配额 10GB 按 LRU 淘汰；只有需要永久
+#   留存时才把 i18n-translations/ 提交进仓库，但每次翻译都会多出 15 个 JSON 的 diff，
+#   因此默认不这么做。
+# ───────────────────────────────────────────────────────────────────
 #
 # ── API 凭证（仓库 Settings → Secrets and variables → Actions → New repository secret）──
-#   本工作流默认走 DeepSeek（OpenAI 兼容端点）作为翻译引擎：
-#     • DEEPSEEK_API_KEY   —— DeepSeek API Key（sk- 开头）。
+#   默认走 DeepSeek（OpenAI 兼容端点）：
+#     • DEEPSEEK_API_KEY —— DeepSeek API Key（sk- 开头）。
 #        申请：platform.deepseek.com → API Keys → Create new API key，复制后立即保存（只显示一次）。
-#        填到：本文件翻译步骤的 secrets.DEEPSEEK_API_KEY，端点 https://api.deepseek.com 已写死。
+#     • 模型在 env.TRANSLATION_MODEL 里配置（默认 deepseek-flash，0.3.4 的旧 flash 别名已退役）。
 #
-#   百度翻译（备用/降级，非 LLM、无法直接驱动 pelikhan，见下方说明）：
-#     • BAIDU_TRANSLATE_APP_ID    —— 百度翻译开放平台 APP ID。
-#     • BAIDU_TRANSLATE_SECRET    —— 百度翻译开放平台密钥（用于生成签名）。
-#        申请：fanyi-api.baidu.com → 管理控制台 → 开通“通用翻译API” → 开发者信息处获取 APP ID 与密钥。
-#        填到：若后续接百度降级脚本，在脚本里用 secrets.BAIDU_TRANSLATE_APP_ID / secrets.BAIDU_TRANSLATE_SECRET。
+#   ⚠️ 0.4.1 修复（重要）：pelikhan@v0.2.11 的 `openai_api_key` / `openai_api_base` /
+#      `model_alias` 这些 with 输入会被 GitHub runner 注入成 `INPUT_*` 变量，但容器内
+#      GenAIScript 2.3.9 读取的是 **无前缀** 的 `OPENAI_API_KEY` / `OPENAI_API_BASE`，
+#      以及 `GENAISCRIPT_MODEL_TRANSLATION`。因此仅靠 with 传参时 provider 无凭证，
+#      `resolveLanguageModel('translation')` 解析失败并静默回退到默认的
+#      `github:openai/gpt-4o` —— 而模板并没有传 github_token，于是 15 个语言逐一报
+#      "GitHub authentication required"，0 篇译文，genaiscript 却仍打印 success / exit 0。
+#      翻译步骤现在显式用 step env 注入这些标准变量，并在翻译前做凭证预检。
+#      with 里的三项保留只为兼容上游未来版本，不要把它们当作唯一配置来源。
 #
-#   ⚠️ 百度翻译是传统 NMT REST API（https://fanyi-api.baidu.com/api/trans/vip/translate），
-#      非 OpenAI 兼容、无 AST/字段级感知，无法直接被 pelikhan 调用。
-#      它只能作为 DeepSeek 限流/失败时的“降级通道”，由独立脚本翻译纯文本（会丢失代码块/字段保护等能力），
-#      故本工作流默认不启用；需要时在“失败处理”步骤后追加百度降级 job 即可。
+#   ⚠️ 0.4.2 修复（偶发「某几种语言 0 篇译文」）：上游把待译节点包成
+#      ┌T000┐…└T000┘ 标记并要求模型用 ```T000 … ``` 代码围栏逐条返回；
+#      DeepSeek 偶尔会直接把输入标记原样抄回来（日志里全是 ┌T000┐），
+#      上游只从代码围栏解析译文 → translations: 0 → "No translations found"。
+#      它内部的 5 次重试又命中 runPrompt(cache:true) 的同一份坏响应
+#      （usage.jsonl 里 4 条 total:0），重试永远不会自愈；随后
+#      Verify 因 2 个语言缺失直接失败，其余 13 个语言的译文全部被丢弃。
+#      本模板：① instructions 强制代码围栏格式；② 先做一次非致命校验，
+#      只把缺失语言清空缓存后单独重跑一次；③ 重试后仍缺失才按
+#      ALLOW_PARTIAL_TRANSLATIONS 决定是告警发布还是终止；④ 落盘后逐条
+#      校验译文确实位于 <content_root>/<collection>/<lang>/<slug>.md。
+#
+#   ⚠️ 0.4.4 修复（译文全部翻完却发不出去）：`i18n/batch-<run_id>` 首次运行时
+#      远端根本没有这条分支，旧逻辑在重试循环里无条件 `git rebase origin/$BR`
+#      → "fatal: couldn't find remote ref" ×5 → `推送 batch 分支失败` → publish
+#      失败并建 issue，15 篇已完成的译文全丢。现在先判断远端分支是否存在：
+#      不存在就直接 `git push -u`；并发分片竞争失败时下一轮 fetch 后会自动
+#      切回 rebase + force-with-lease，无需人工干预。
 # ───────────────────────────────────────────────────────────────────
 
 name: i18n-translate
 
-on:
-    # 只监听“需要翻译的集合”的英文源文件（本例仅 posts）；
-    # 译文文件不会再次触发，天然避免回环。authors 等集合已排除。
+# 引号包裹 `on` 以兼容标准 YAML 解析器（裸 `on:` 在 YAML 1.1 会被视为布尔值）。
+"on":
+    # 监听所有集合的 EN 源文件；是否翻译由每篇 md 的 frontmatter 开关决定。
+    # 其它语言目录与 CI 提交的译文都不在匹配内，天然避免回环。
     push:
         branches: [main]
         paths:
-            - "example/src/content/posts/**/en/**" # ← 改成你的 content 英文源路径（仅需翻译的集合）
+            - "example/src/content/**/en/**"
     workflow_dispatch:
         inputs:
             force:
@@ -61,7 +121,7 @@ on:
                 required: false
                 default: "false"
             scope:
-                description: "限定 EN 文件路径的正则（如 posts 只翻博客、products 只翻产品）；留空=全部"
+                description: "限定 EN 文件路径的正则（如 posts 只翻博客）；留空=全部"
                 required: false
                 default: ""
 
@@ -69,37 +129,69 @@ permissions:
     contents: write
     pull-requests: write
     issues: write # 翻译失败时由 alert 步骤自动建 issue
-    # 默认走 DeepSeek（OpenAI 兼容端点），不需要 models: read。
-    # 仅当回退到 GitHub Models 免费额度时才取消下一行注释。
-    # models: read
 
 # 串行执行：避免同一时间多篇文章发布导致多个工作流并发，互相踩 main。
 # cancel-in-progress:false → 后到的发布排队逐个完成（不互相取消、不丢进度、不错乱）。
-# 注意：同一工作流“运行内”的翻译分片（matrix）是并行的，以提升大站吞吐量。
 concurrency:
     group: i18n-translate
     cancel-in-progress: false
 
 env:
     # 发布方式开关：
-    #   commit（默认）→ 译文自检通过后直接提交 main，站点自动重建即“正式发布”，
-    #                    CMS 后台无需任何二次点击；Sveltia 也不需要“发布”按钮。
-    #   pr            → 改为开 PR 待人工合并（保留复核闸门，适合对机翻质量强管控的站点）。
+    #   commit（默认）→ 译文自检通过后直接提交 main，站点自动重建即"正式发布"，CMS 无需二次点击。
+    #   pr            → 改为开 PR 待人工合并（保留复核闸门）。
     PUBLISH_MODE: "commit"
     # 翻译总开关：false 时整体暂停（任何 EN 发布都不触发翻译），用于大批量迁移/临时冻结。
     AUTO_TRANSLATE: "true"
-    # 15 个目标语言（按你的站点调整；逗号分隔，pelikhan 一次输出全部）
-    TARGET_LANGS: "fr,de,es,ja,zh,pt,ru,ar,ko,it,nl,pl,tr,vi,th"
-    CONTENT_ROOT: "example/src/content" # ← 改成你的 content 根目录
-    I18N_STRUCTURE: "multiple_folders" # multiple_folders | multiple_files
-    # 不翻译的集合（force 模式下也不会被送翻；push 模式下已由 paths 排除）。
-    # 多个集合用逗号分隔，如 "authors,products_meta"。
-    SKIP_COLLECTIONS: "authors"
+    # 目标语言（由 init:i18n 从「配置 locales ∪ 文件系统实测」自动填充，逗号分隔）
+    TARGET_LANGS: "ar,de,es,fr,it,ja,ko,nl,pl,pt,ru,th,tr,vi,zh"
+    CONTENT_ROOT: "example/src/content"
+    I18N_STRUCTURE: "multiple_folders"
+    # init:i18n 生成时的快照：文件系统实测语言、显式 --locales 覆盖、最终源语言。
+    # CI 校验器用同一份解析层重算并集，避免配置/目录/TARGET_LANGS 只改一边。
+    DETECTED_LANGS: "en"
+    LANGS_OVERRIDE: ""
+    DEFAULT_LOCALE: "en"
+    # 译文覆盖策略：
+    #   all（默认）→ 开关打开的文章每次 EN 变更都重新翻译并覆盖全部目标语言。
+    #   missing     → 只补生成缺失的译文，已存在的一律保留（保护人工译文）。
+    # 无论哪种，译文 frontmatter 里 `translateLock: true` 的语言版本都永不覆盖。
+    OVERWRITE_MODE: "all"
+    # 干净重试后仍有语言缺失时：
+    #   true （默认）→ 告警并发布已成功的语言，不因为 1 个语言失败丢掉其余 14 个；
+    #   false        → 严格模式，终止本次发布（适合要求每篇必须全语种齐全的站点）。
+    # 无论哪种都会打印缺失清单并写入 Step Summary，不会静默。
+    ALLOW_PARTIAL_TRANSLATIONS: "true"
     # 大站切片：单次翻译最多处理的文件数，超出自动拆成并行分片（避免 6h 超时 / 参数溢出）。
     CHUNK_SIZE: "20"
     # 语言单一来源校验：填 Sveltia 配置文件路径，工作流会校验其 locales 与 TARGET_LANGS 一致；
-    # 留空则跳过校验。配置才是“唯一事实来源”，改语言只改这里。
+    # 留空则跳过校验。配置才是"唯一事实来源"，改语言只改这里。
     CONFIG_FILE: "example/astro.config.mjs"
+    # 生成本文件的模板版本（由 init:i18n 填入）。detect 阶段会与 lockfile /
+    # package.json 里实际安装的包版本比对，不一致即终止，避免继续跑旧快照。
+    TEMPLATE_VERSION: "0.6.4"
+    # 暂存目录：必须是【非隐藏】目录且路径中不含两位语言码目录段。
+    # pelikhan/action-continuous-translation 会过滤含 /xx/ 语言目录的文件，
+    # 而 GenAIScript 的 glob 默认忽略以点开头的隐藏目录（0.3.4 的隐藏暂存目录因此失效）。
+    STAGING_DIR: "i18n-staging"
+    # translations_dir 只放 usage.jsonl 与 <lang>.json 增量缓存；
+    # 真正的译文由 filename_template 写到源文件同目录，故也落在 STAGING_DIR 内。
+    TRANSLATIONS_DIR: "i18n-translations"
+    # 翻译模型（OpenAI 兼容 id = openai:<model>）。DeepSeek 更新模型名时只改这里，
+    # 预检步骤会把它与 /models 返回的可用模型列表核对。
+    TRANSLATION_MODEL: "deepseek-flash"
+    # OpenAI 兼容端点；与 DEEPSEEK_API_KEY 一起由翻译步骤注入容器环境变量。
+    OPENAI_API_BASE: "https://api.deepseek.com"
+    # ── 译文提交署名（0.4.5）──────────────────────────────────────────────
+    # 0.4.4 及更早把译文提交的作者写死为一个固定 bot 账号，GitHub 会按那个
+    # noreply 邮箱把 commit 关联到该账号（看起来像机器人发稿）。
+    # 现在：留空 → 自动署名为触发本次工作流的人（github.actor + push 作者邮箱）；
+    # 想固定成自己的账号 → 填 GitHub 账号关联的邮箱，例如
+    #   COMMIT_AUTHOR_NAME: "Your Name"
+    #   COMMIT_AUTHOR_EMAIL: "you@users.noreply.github.com"
+    # 由 init:i18n 填充：--commit-author "Name <email>"；升级时会保留已填的值。
+    COMMIT_AUTHOR_NAME: ""
+    COMMIT_AUTHOR_EMAIL: ""
 
 jobs:
     # ── 阶段 1：检测变更 + 过滤 + 切片（单 job，输出 JSON 分片列表）──
@@ -114,8 +206,74 @@ jobs:
               with:
                   fetch-depth: 0 # 需要 before/after 两个 SHA 做增量差异
 
-            # 语言单一来源校验：Sveltia 配置的 locales 必须与 TARGET_LANGS 完全一致，
-            # 否则直接失败并给出两边差异，防止“只改一边导致静默失效”。
+            # (修复 0.3.6) 版本自检必须发生在 CI 里。0.3.5 只在本地 astro dev/build
+            # 和 `init:i18n --check` 提示过期，但 Sveltia CMS 直接 push 内容时用户
+            # 可能几周都不跑本地构建：包升到 0.3.5、仓库里提交的 workflow 仍是
+            # 0.3.4 快照，pelikhan 报 "No files or not matching languages selected."、
+            # remap 移动 0 个文件、mkdir .genaiscript/cache 权限失败，而失败 issue
+            # 只让人去查 API Key，根因完全不可见。
+            # 这里把 lockfile / 已安装包 / package.json 里的版本与模板版本比对，
+            # 不一致立即失败并给出可复制的修复命令，不再浪费一次翻译运行。
+            - name: Verify i18n template version
+              run: |
+                  node <<'NODE'
+                  const fs = require('fs');
+                  const stamped = (process.env.TEMPLATE_VERSION || '').trim();
+                  if (!stamped) { console.log('::warning::未找到 TEMPLATE_VERSION，跳过模板版本比对。'); process.exit(0); }
+                  console.log('::notice::i18n 模板版本 v' + stamped + '（由 init:i18n 生成）。');
+
+                  // 优先级：lockfile 实际解析的版本 > 已安装包 > package.json 声明。
+                  let installed = null, source = null;
+                  for (const f of ['pnpm-lock.yaml', 'package-lock.json', 'yarn.lock']) {
+                    if (!fs.existsSync(f)) continue;
+                    const s = fs.readFileSync(f, 'utf8');
+                    const m = s.match(/astro-sveltia-pages@(\d+\.\d+\.\d+(?:-[\w.]+)?)/)
+                      || s.match(/astro-sveltia-pages:\s*\n\s*specifier:[^\n]*\n\s*version:\s*(\d+\.\d+\.\d+(?:-[\w.]+)?)/)
+                      || s.match(/"node_modules\/astro-sveltia-pages"[\s\S]{0,300}?"version"\s*:\s*"(\d+\.\d+\.\d+(?:-[\w.]+)?)"/);
+                    if (m) { installed = m[1]; source = f; break; }
+                  }
+                  if (!installed) {
+                    try {
+                      const p = JSON.parse(fs.readFileSync('node_modules/astro-sveltia-pages/package.json', 'utf8'));
+                      if (p.version) { installed = p.version; source = 'node_modules/astro-sveltia-pages/package.json'; }
+                    } catch (e) { /* dependencies not installed in this job */ }
+                  }
+                  let declared = null;
+                  try {
+                    const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+                    declared = (pkg.dependencies || {})['astro-sveltia-pages'] || (pkg.devDependencies || {})['astro-sveltia-pages'] || null;
+                  } catch (e) { /* no package.json (e.g. submodule checkout) */ }
+                  if (!installed && declared) {
+                    const m = String(declared).match(/\d+\.\d+\.\d+(?:-[\w.]+)?/);
+                    if (m) { installed = m[0]; source = 'package.json (声明值)'; }
+                  }
+                  if (!installed) {
+                    console.log('::warning::无法解析 astro-sveltia-pages 版本（catalog:/workspace:/未声明），跳过比对。');
+                    process.exit(0);
+                  }
+                  if (installed === stamped) {
+                    console.log('✅ 模板与依赖版本一致：' + installed + '（来源 ' + source + '）。');
+                    process.exit(0);
+                  }
+                  // 只拿到 ^0.3.0 这类范围声明时放宽到 major.minor，避免误报。
+                  const majorMinor = v => v.split('.').slice(0, 2).join('.');
+                  if (source.startsWith('package.json') && /^[~^]/.test(String(declared)) && majorMinor(installed) === majorMinor(stamped)) {
+                    console.log('::warning::只能读到版本范围 ' + declared + '，无法精确判定；若翻译异常请重跑 init:i18n。');
+                    process.exit(0);
+                  }
+                  console.error('::error::i18n 工作流模板与已安装的 astro-sveltia-pages 版本不一致，已提前终止本次运行。');
+                  console.error('  工作流模板 : v' + stamped);
+                  console.error('  已安装版本 : ' + installed + '（来源 ' + source + '）');
+                  console.error('  这三份文件是提交进仓库的生成快照，升级依赖不会替换它们。');
+                  console.error('  继续用旧 workflow 会导致 pelikhan 报 "No files or not matching languages selected."、');
+                  console.error('  remap 移动 0 个文件、随后 mkdir .genaiscript/cache 权限失败，最终零译文。');
+                  console.error('  修复    : pnpm exec astro-sveltia-pages init:i18n（并提交更新后的三个文件）');
+                  console.error('  CI 拦截 : pnpm exec astro-sveltia-pages init:i18n --check');
+                  process.exit(1);
+                  NODE
+
+            # 语言单一来源校验：配置 locales ∪ 文件系统实测语言必须与
+            # TARGET_LANGS 完全一致，否则直接失败并给出两边差异。
             - name: Validate TARGET_LANGS against Sveltia config
               if: env.CONFIG_FILE != ''
               run: |
@@ -123,17 +281,337 @@ jobs:
                   const fs = require('fs');
                   const p = process.env.CONFIG_FILE;
                   if (!p || !fs.existsSync(p)) { console.log('CONFIG_FILE 未设置/不存在，跳过校验'); process.exit(0); }
-                  const s = fs.readFileSync(p, 'utf8');
-                  const dl = s.match(/default_locale:\s*"(\w+)"/);
-                  const locs = [...s.matchAll(/locale:\s*"([^"]+)"/g)].map(m => m[1]);
-                  if (!dl || !locs.length) { console.log('未在配置中找到 locales，跳过校验'); process.exit(0); }
-                  const target = locs.filter(l => l !== dl[1]).sort();
-                  const want = (process.env.TARGET_LANGS || '').split(',').map(x => x.trim()).filter(Boolean).sort();
-                  const a = JSON.stringify(target), b = JSON.stringify(want);
-                  if (a !== b) {
+
+                  // BEGIN GENERATED I18N PARSER (src/i18n-config.ts) - do not edit
+                  /**
+                   * Shared i18n configuration parsing — the single source of truth for both
+                   * `src/cli.ts` and the CI validator embedded in `templates/i18n/i18n-translate.yml`.
+                   *
+                   * `scripts/build-templates.mjs` strips the TypeScript types and the trailing
+                   * `export { ... }` line, then injects these functions verbatim into the workflow.
+                   * Keep this file dependency-free and side-effect free: no imports, no fs, no I/O.
+                   */
+                  const LANGUAGE_SHAPE = /^[a-z]{2,3}(?:-[A-Za-z]{2,4})?$/i;
+                  function stripConfigComments(text) {
+                      let out = "";
+                      let quote = "";
+                      for (let i = 0; i < text.length; i += 1) {
+                          const char = text[i];
+                          const next = text[i + 1] ?? "";
+                          if (quote) {
+                              out += char;
+                              if (char === "\\") {
+                                  out += next;
+                                  i += 1;
+                              }
+                              else if (char === quote) {
+                                  quote = "";
+                              }
+                              continue;
+                          }
+                          if (char === "'" || char === '"' || char === "`") {
+                              quote = char;
+                              out += char;
+                              continue;
+                          }
+                          if (char === "#" &&
+                              (out.length === 0 || /\s/.test(out[out.length - 1] ?? ""))) {
+                              while (i < text.length && text[i] !== "\n") {
+                                  i += 1;
+                              }
+                              out += "\n";
+                              continue;
+                          }
+                          if (char === "/" && next === "/") {
+                              while (i < text.length && text[i] !== "\n") {
+                                  i += 1;
+                              }
+                              out += "\n";
+                              continue;
+                          }
+                          if (char === "/" && next === "*") {
+                              i += 2;
+                              while (i < text.length && !(text[i] === "*" && text[i + 1] === "/")) {
+                                  i += 1;
+                              }
+                              i += 1;
+                              out += " ";
+                              continue;
+                          }
+                          out += char;
+                      }
+                      return out;
+                  }
+                  /** Returns the contents of the first `locales: [...]` list (bracket-balanced). */
+                  function extractLocalesBlock(text) {
+                      const match = /(?<![\w])locales\s*:\s*\[/.exec(text);
+                      if (!match) {
+                          return null;
+                      }
+                      const start = match.index + match[0].length - 1;
+                      let depth = 0;
+                      let quote = "";
+                      for (let i = start; i < text.length; i += 1) {
+                          const char = text[i];
+                          if (quote) {
+                              if (char === "\\") {
+                                  i += 1;
+                                  continue;
+                              }
+                              if (char === quote) {
+                                  quote = "";
+                              }
+                              continue;
+                          }
+                          if (char === "'" || char === '"' || char === "`") {
+                              quote = char;
+                              continue;
+                          }
+                          if (char === "[") {
+                              depth += 1;
+                          }
+                          else if (char === "]") {
+                              depth -= 1;
+                              if (depth === 0) {
+                                  return text.slice(start + 1, i);
+                              }
+                          }
+                      }
+                      return null;
+                  }
+                  function extractLocales(text) {
+                      const block = extractLocalesBlock(text);
+                      if (block === null) {
+                          return [];
+                      }
+                      // Object form: locales: [{ locale: 'en', label: 'English' }, ...].
+                      const objectKeys = [
+                          ...block.matchAll(/(?<![\w])locale\s*:\s*['"]?([\w-]+)['"]?/g),
+                      ].map((match) => match[1]);
+                      if (objectKeys.length > 0) {
+                          return [...new Set(objectKeys)];
+                      }
+                      // A list of objects without `locale:` keys is not a language list.
+                      if (block.includes("{")) {
+                          return [];
+                      }
+                      const quoted = [
+                          ...new Set([...block.matchAll(/['"]([\w-]+)['"]/g)].map((match) => match[1])),
+                      ];
+                      if (quoted.length > 0) {
+                          return quoted;
+                      }
+                      // YAML bare array: locales: [en, es, fr] (config.yml projects). Only
+                      // language-shaped tokens survive, so stray words cannot leak in.
+                      return [
+                          ...new Set(block
+                              .split(/[^A-Za-z0-9_-]+/)
+                              .filter((token) => LANGUAGE_SHAPE.test(token))),
+                      ];
+                  }
+                  function extractDefaultLocale(text) {
+                      const match = text.match(/default_locale:\s*['"]?([\w-]+)['"]?/);
+                      return match ? match[1] : "";
+                  }
+                  function extractStructure(text) {
+                      const match = text.match(/structure:\s*['"]?(multiple_folders|single_file|multiple_files)['"]?/);
+                      return match ? match[1] : "multiple_folders";
+                  }
+                  /**
+                   * Local names bound to this integration's default import. Consumers often
+                   * rename it (`import cms from "astro-sveltia-pages"`), so matching only the
+                   * literal `sveltia(` would silently miss those repositories.
+                   */
+                  function integrationNames(text) {
+                      const names = new Set(["sveltia"]);
+                      const pattern = /import\s+([A-Za-z_$][\w$]*)\s*(?:,\s*\{[^}]*\})?\s+from\s*["']astro-sveltia-pages["']/g;
+                      for (const match of text.matchAll(pattern)) {
+                          names.add(match[1]);
+                      }
+                      return [...names];
+                  }
+                  /** Reads a `{...}` object literal starting at `openIndex`. */
+                  function balancedObject(text, openIndex) {
+                      let depth = 0;
+                      let quote = "";
+                      for (let i = openIndex; i < text.length; i += 1) {
+                          const char = text[i];
+                          if (quote) {
+                              if (char === "\\") {
+                                  i += 1;
+                                  continue;
+                              }
+                              if (char === quote) {
+                                  quote = "";
+                              }
+                              continue;
+                          }
+                          if (char === "'" || char === '"' || char === "`") {
+                              quote = char;
+                              continue;
+                          }
+                          if (char === "{") {
+                              depth += 1;
+                          }
+                          else if (char === "}") {
+                              depth -= 1;
+                              if (depth === 0) {
+                                  return text.slice(openIndex + 1, i);
+                              }
+                          }
+                      }
+                      return null;
+                  }
+                  /**
+                   * Isolates the inline `sveltia({...})` options object. Anything that cannot be
+                   * resolved statically (a variable argument, spread, conditional) is reported
+                   * rather than guessed — a wrong target-language list silently produces zero
+                   * translations in CI.
+                   */
+                  function extractInlineSveltiaBlock(text) {
+                      const names = integrationNames(text)
+                          .map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+                          .join("|");
+                      const call = new RegExp(`(?<![\\w$.])(${names})\\s*\\(`, "g");
+                      let sawVariableReference = false;
+                      for (const match of text.matchAll(call)) {
+                          let cursor = match.index + match[0].length;
+                          while (cursor < text.length && /\s/.test(text[cursor])) {
+                              cursor += 1;
+                          }
+                          if (text[cursor] !== "{") {
+                              sawVariableReference = true;
+                              continue;
+                          }
+                          const block = balancedObject(text, cursor);
+                          if (block === null || /\.\.\./.test(block)) {
+                              return { status: "unparseable", block: "" };
+                          }
+                          return { status: "ok", block };
+                      }
+                      if (sawVariableReference) {
+                          return { status: "variable-reference", block: "" };
+                      }
+                      return { status: "not-found", block: "" };
+                  }
+                  function parseFailure(error) {
+                      return {
+                          ok: false,
+                          locales: [],
+                          defaultLocale: "",
+                          structure: "multiple_folders",
+                          error,
+                      };
+                  }
+                  function parseI18nConfig(text, isAstroConfig) {
+                      const clean = stripConfigComments(text);
+                      let scope = clean;
+                      if (isAstroConfig) {
+                          const inline = extractInlineSveltiaBlock(clean);
+                          if (inline.status === "not-found") {
+                              return parseFailure("文件中没有 sveltia() 集成调用");
+                          }
+                          if (inline.status === "variable-reference") {
+                              return parseFailure("sveltia() 的参数是变量引用（如 sveltia(options)），静态解析无法读取 i18n.locales");
+                          }
+                          if (inline.status === "unparseable") {
+                              return parseFailure("sveltia({...}) 含展开运算符或条件表达式，静态解析无法保证正确");
+                          }
+                          scope = inline.block;
+                      }
+                      const locales = extractLocales(scope);
+                      if (locales.length === 0) {
+                          return parseFailure(isAstroConfig
+                              ? "无法从 sveltia({...}) 中解析出 i18n.locales（必须写成字面量数组）"
+                              : '未能从配置解析出 locales（需要 locales: [...] 或 locales: [{ locale: "en" }]）');
+                      }
+                      return {
+                          ok: true,
+                          locales,
+                          defaultLocale: extractDefaultLocale(scope),
+                          structure: extractStructure(scope),
+                          error: "",
+                      };
+                  }
+                  /** One error string for both the CLI and the CI validator. */
+                  function describeParseError(result, configPath) {
+                      return (`无法解析 i18n 配置（${configPath}）：${result.error}。\n` +
+                          "      请用 --config <path> 指向实际的 Sveltia 配置文件，或把 i18n.locales 写成字面量数组。");
+                  }
+                  function parseLocaleList(value) {
+                      return value
+                          .split(",")
+                          .map((entry) => entry.trim())
+                          .filter(Boolean);
+                  }
+                  function localeKey(value) {
+                      return value.trim().toLowerCase();
+                  }
+                  /** Union that keeps the first-seen casing but compares case-insensitively. */
+                  function unionLocales(...groups) {
+                      const seen = new Set();
+                      const result = [];
+                      for (const group of groups) {
+                          for (const lang of group) {
+                              const value = lang.trim();
+                              if (!value || seen.has(localeKey(value))) {
+                                  continue;
+                              }
+                              seen.add(localeKey(value));
+                              result.push(value);
+                          }
+                      }
+                      return result;
+                  }
+                  /**
+                   * The single rule used by both the CLI and the CI validator. Explicit
+                   * `--locales` wins outright; otherwise config + on-disk detections are merged.
+                   * Region variants (zh-CN vs zh) stay distinct; only casing is normalized.
+                   */
+                  function computeTargetLangs(options) {
+                      const source = options.explicitLocales.length
+                          ? options.explicitLocales
+                          : unionLocales(options.configLocales, options.detectedLangs);
+                      const defaultKey = localeKey(options.defaultLocale || "en");
+                      return source
+                          .filter((lang) => localeKey(lang) !== defaultKey)
+                          .sort((a, b) => localeKey(a).localeCompare(localeKey(b)));
+                  }
+                  /** Two-way difference between declared locales and on-disk language folders. */
+                  function diffLocales(configLocales, detectedLangs, defaultLocale) {
+                      const declared = new Set(configLocales.map(localeKey));
+                      const detected = new Set(detectedLangs.map(localeKey));
+                      const defaultKey = localeKey(defaultLocale || "en");
+                      return {
+                          declaredMissing: configLocales.filter((lang) => localeKey(lang) !== defaultKey && !detected.has(localeKey(lang))),
+                          undeclared: detectedLangs.filter((lang) => localeKey(lang) !== defaultKey && !declared.has(localeKey(lang))),
+                      };
+                  }
+                  // END GENERATED I18N PARSER (src/i18n-config.ts) - do not edit
+
+                  const src = fs.readFileSync(p, 'utf8');
+                  const isAstro = /(?:^|[\\/])astro\.config\./.test(p);
+                  const result = parseI18nConfig(src, isAstro);
+                  if (!result.ok) {
+                    console.error('❌ ' + describeParseError(result, p));
+                    process.exit(1);
+                  }
+                  const override = parseLocaleList(process.env.LANGS_OVERRIDE || '');
+                  const detected = parseLocaleList(process.env.DETECTED_LANGS || '');
+                  const dl = process.env.DEFAULT_LOCALE || result.defaultLocale || 'en';
+                  const target = computeTargetLangs({
+                    configLocales: result.locales,
+                    detectedLangs: detected,
+                    explicitLocales: override,
+                    defaultLocale: dl,
+                  });
+                  const want = parseLocaleList(process.env.TARGET_LANGS || '')
+                    .sort((a, b) => localeKey(a).localeCompare(localeKey(b)));
+                  if (JSON.stringify(target) !== JSON.stringify(want)) {
                     console.error('❌ 语言列表不一致！');
-                    console.error('  Sveltia 配置(' + dl[1] + '): ' + target.join(','));
+                    console.error('  配置 + 目录(' + dl + '): ' + target.join(','));
                     console.error('  TARGET_LANGS        : ' + want.join(','));
+                    console.error('  修复：pnpm exec astro-sveltia-pages init:i18n 重新生成三份模板');
                     process.exit(1);
                   }
                   console.log('✅ 语言列表一致: ' + target.join(','));
@@ -145,8 +623,6 @@ jobs:
               env:
                   AUTO_TRANSLATE: ${{ env.AUTO_TRANSLATE }}
                   CONTENT_ROOT: ${{ env.CONTENT_ROOT }}
-                  TARGET_LANGS: ${{ env.TARGET_LANGS }}
-                  SKIP_COLLECTIONS: ${{ env.SKIP_COLLECTIONS }}
                   CHUNK_SIZE: ${{ env.CHUNK_SIZE }}
                   FORCE: ${{ github.event.inputs.force }}
                   SCOPE: ${{ github.event.inputs.scope }}
@@ -162,7 +638,6 @@ jobs:
                   const out = process.env.GITHUB_OUTPUT;
                   const write = (k, v) => fs.appendFileSync(out, `${k}=${v}\n`);
 
-                  // 全局开关
                   if ((process.env.AUTO_TRANSLATE || 'true') !== 'true') {
                     console.log('AUTO_TRANSLATE=false，已暂停翻译');
                     write('chunks', '[]'); write('has_files', 'false'); process.exit(0);
@@ -170,43 +645,65 @@ jobs:
 
                   const cr = process.env.CONTENT_ROOT;
                   const re = new RegExp('^' + cr.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '/.+/en/.+\\.md$');
+                  // `|| true`：目录里一个 EN 文件都没有时 grep 会 exit 1，
+                  // execSync 抛错会让 detect 整个 job 变红（而非正常 Skipped）。
+                  const listTracked = () => sh(`git ls-files | grep -E "${re.source}" || true`)
+                    .split('\n').filter(Boolean);
+                  const before = process.env.BEFORE || '';
+                  // 新建分支的首次 push：github.event.before 是全 0，
+                  // `git diff 000...0 AFTER` 会报 fatal: bad object。
+                  const firstPush = before !== '' && /^0+$/.test(before);
                   let map;
-                  if (process.env.GH_EVENT === 'workflow_dispatch' || process.env.FORCE === 'true') {
-                    // 强制全量（存量站引导）：列出所有英文源
-                    map = sh(`git ls-files | grep -E "${re.source}"`).split('\n').filter(Boolean);
+                  if (process.env.GH_EVENT === 'workflow_dispatch' || process.env.FORCE === 'true' || firstPush) {
+                    map = listTracked();
                   } else {
-                    // 增量：与本次 push 之前的状态比较
-                    map = sh(`git diff --name-only "${process.env.BEFORE}" "${process.env.AFTER}"`)
+                    map = sh(`git diff --name-only "${before}" "${process.env.AFTER}"`)
                       .split('\n').filter(Boolean).filter(f => re.test(f));
                   }
 
-                  // scope 限定（workflow_dispatch 时可指定；留空=不过滤）
                   const scope = process.env.SCOPE || '';
                   if (scope) map = map.filter(f => new RegExp(scope).test(f));
 
-                  // 排除集合（如 authors）—— push 已排除，此处为 force 模式兜底
-                  const skip = (process.env.SKIP_COLLECTIONS || '')
-                    .split(',').map(s => s.trim()).filter(Boolean).map(c => new RegExp('/' + c + '/'));
-
+                  // 唯一开关：EN 文件 frontmatter 里显式写 autoTranslate: true 才送翻。
+                  // 与集合无关 —— 产品、博客、页面一视同仁；不写或 false 就是普通修改。
+                  // 0.4.3：GitHub 的 on.push.paths 会把【删除 / 重命名旧路径】也算作
+                  // 匹配。这类路径在工作树里已经不存在，必须显式跳过，否则会被当成
+                  // 待译文件送进 Stage，触发 "源文件不存在" 的假失败并建 issue。
                   const keep = [];
+                  const reasons = { flag: 0, draft: 0, template: 0, deleted: 0 };
                   for (const f of map) {
-                    let s = false;
                     const base = path.basename(f);
-                    if (base === '_template.md' || base === 'template.md') s = true;
-                    if (/\/(templates|_templates)\//.test(f)) s = true;
-                    if (skip.some(rx => rx.test(f))) s = true;
-                    if (!s) {
+                    let reason = '';
+                    if (base === '_template.md' || base === 'template.md' || /\/(templates|_templates)\//.test(f)) {
+                      reason = '模板文件'; reasons.template++;
+                    } else if (!fs.existsSync(f)) {
+                      reason = '源文件已删除/重命名'; reasons.deleted++;
+                    } else {
                       const h = sh(`head -n 40 "${f}"`);
-                      if (/^draft:\s*true\s*$/m.test(h)) s = true;          // 草稿不翻
-                      if (/^autoTranslate:\s*false\s*$/m.test(h)) s = true; // 单篇开关
+                      if (/^draft:\s*true\s*$/m.test(h)) { reason = '草稿'; reasons.draft++; }
+                      else if (!/^autoTranslate:\s*true\s*$/m.test(h)) { reason = '未开启 autoTranslate: true'; reasons.flag++; }
                     }
-                    if (s) console.log('跳过（模板/草稿/autoTranslate:false/集合排除）: ' + f);
+                    if (reason) console.log('跳过（' + reason + '）: ' + f);
                     else keep.push(f);
                   }
 
-                  if (keep.length === 0) { write('chunks', '[]'); write('has_files', 'false'); process.exit(0); }
+                  if (reasons.deleted > 0) {
+                    console.log('::notice::本次 push 删除/重命名了 ' + reasons.deleted + ' 个 EN 文件，已跳过自动翻译；其它语言目录下已发布的译文不会被自动删除，如需彻底移除请一并提交删除。');
+                  }
 
-                  // 切片为并行分片
+                  if (keep.length === 0) {
+                    if (map.length > 0) {
+                      console.log('::warning::检测到 ' + map.length + ' 个 EN 变更文件，但没有可翻译的 EN 源文件，本次不翻译（translate / publish 会显示 Skipped）。');
+                      console.log('::warning::跳过原因：未开启开关 ' + reasons.flag + ' 个，草稿 ' + reasons.draft + ' 个，模板 ' + reasons.template + ' 个，已删除/重命名 ' + reasons.deleted + ' 个。');
+                      if (reasons.deleted !== map.length) {
+                        console.log('::warning::需要自动翻译时，请在 EN 文件 frontmatter 里设 autoTranslate: true（或在 CMS 后台勾选该开关）。');
+                      } else {
+                        console.log('::notice::本次变更仅包含 EN 文件删除，属正常跳过，无需处理。');
+                      }
+                    }
+                    write('chunks', '[]'); write('has_files', 'false'); process.exit(0);
+                  }
+
                   const N = parseInt(process.env.CHUNK_SIZE || '20', 10);
                   const chunks = [];
                   for (let i = 0; i < keep.length; i += N) {
@@ -224,7 +721,6 @@ jobs:
         runs-on: ubuntu-latest
         strategy:
             matrix:
-                # chunks 为 [{i, files}] 数组，每个元素是一个分片
                 include: ${{ fromJSON(needs.detect.outputs.chunks) }}
             fail-fast: false # 一个分片失败不影响其余分片（失败由 alert 步骤汇总）
         steps:
@@ -232,75 +728,439 @@ jobs:
               with:
                   fetch-depth: 0
 
-            # (优化1) 恢复翻译缓存：pelikhan 增量依赖仓库已有译文，缓存进一步加速/省 token
+            # (修复 0.3.5) 缓存 pelikhan 真正的增量缓存目录 translations/<lang>.json，
+            # 而不是旧模板里那个 root 拥有、且根本没被使用的 .genaiscript/cache。
+            # (修复 0.4.4) 拆成 restore + 显式 save：actions/cache@v4 的 post-save
+            # 只在 job 成功时执行，翻译全完成但发布失败时会把整份增量缓存丢掉，
+            # 重跑必须重新付费调用模型。save 步骤用 always() 保证失败也落盘。
             - name: Restore translation cache
-              uses: actions/cache@v4
+              id: cache
+              uses: actions/cache/restore@v4
               with:
-                  path: .genaiscript/cache
-                  key: i18n-${{ runner.os }}-${{ github.run_id }}-${{ matrix.i }}
+                  path: i18n-translations
+                  # (修复 0.3.6) 分片号必须同时出现在 key 与 restore-keys 前缀里。
+                  # 旧写法所有分片共享同一个 restore 前缀：并行分片会各自恢复
+                  # 同一份旧缓存、再各自保存只含本分片记录的缓存，下一次运行
+                  # 只能恢复其中一份，其余分片的增量状态丢失 → 重复翻译。
+                  key: i18n-${{ runner.os }}-${{ matrix.i }}-${{ github.run_id }}
                   restore-keys: |
-                      i18n-${{ runner.os }}-
+                      i18n-${{ runner.os }}-${{ matrix.i }}-
 
-            # 翻译：复用现成 Action（remark AST 解析，代码块/链接天然保留）
-            # 主用 DeepSeek（OpenAI 兼容端点）：廉价、128K 上下文、非思维模式，专为翻译/批量而生。
+            # (修复 0.4.1) 凭证预检：上游在 provider 解析失败时会静默回退到
+            # github:openai/gpt-4o，15 个语言逐一报认证错误后仍 exit 0，
+            # 只有 Verify 步骤才发现 0 篇译文。这里在启动翻译前就暴露 Key / 模型名问题。
+            - name: Preflight translation credentials
+              env:
+                  OPENAI_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+                  OPENAI_API_BASE: ${{ env.OPENAI_API_BASE }}
+                  TRANSLATION_MODEL: ${{ env.TRANSLATION_MODEL }}
+              run: |
+                  set -euo pipefail
+                  if [ -z "${OPENAI_API_KEY:-}" ]; then
+                    echo "::error::缺少仓库 Secret DEEPSEEK_API_KEY（Settings → Secrets and variables → Actions）。"
+                    exit 1
+                  fi
+                  echo "翻译模型: openai:$TRANSLATION_MODEL"
+                  echo "API 端点: $OPENAI_API_BASE"
+                  # curl 在超时/网络错误时 -w 已会输出 000；用 `|| true` 防止
+                  # 再追加一次 000 拼成 "000000" 而漏掉下面的 case 分支。
+                  code="$(curl -sS --max-time 20 -o /tmp/i18n-models.json -w '%{http_code}' \
+                    -H "Authorization: Bearer $OPENAI_API_KEY" "$OPENAI_API_BASE/models" || true)"
+                  [ -n "$code" ] || code="000"
+                  echo "GET /models → HTTP $code"
+                  case "$code" in
+                    401|403)
+                      echo "::error::DeepSeek 拒绝了该 API Key（HTTP $code）：检查 Key 是否过期、是否复制完整。"
+                      exit 1
+                      ;;
+                    200)
+                      ids="$(node -e "const d=require('/tmp/i18n-models.json'); console.log((d.data||[]).map(m=>m.id).join(' '))" 2>/dev/null || true)"
+                      echo "可用模型: ${ids:-（响应中无 data 列表）}"
+                      case " $ids " in
+                        *" $TRANSLATION_MODEL "*)
+                          echo "✅ 模型 $TRANSLATION_MODEL 已在可用列表中。"
+                          ;;
+                        *)
+                          if [ -n "$ids" ]; then
+                            echo "::warning::TRANSLATION_MODEL=$TRANSLATION_MODEL 不在可用模型列表中；请按上面的列表改 env.TRANSLATION_MODEL，否则翻译会失败。"
+                          fi
+                          ;;
+                      esac
+                      ;;
+                    *)
+                      echo "::warning::无法读取模型列表（HTTP $code），跳过模型名核对；若后续译文缺失请检查网络、Key 余额与端点。"
+                      ;;
+                  esac
+
+            # 暂存英文源到"无语言目录、且非隐藏"的扁平路径后再翻译。
+            # 原因(pelikhan 兼容性 bug)：pelikhan@v0.2.11 的 translator.genai.mts 里有
+            #   .filter(({filename}) => !/\.[a-z]{2,2}(-[a-zA-Z]{2,3})?\.mdx?$/.test(filename))
+            #   .filter(({filename}) => !/\/[a-z]{2,2}(-[a-zA-Z]{2,3})?\//.test(filename))
+            # 会丢弃路径含 /en/ 或文件名带 .{lang}. 后缀的文件；而 Sveltia multiple_folders
+            # 的英文源恰在 .../en/ 下 → "No files or not matching languages selected."。
+            # 另外 GenAIScript 的 env.files glob 默认忽略以点开头的隐藏目录，
+            # 0.3.4 使用的隐藏暂存目录因此依然取不到文件，0.3.5 改为 i18n-staging。
+            #
+            # ⚠️ 不要预先把已有译文拷进暂存目录。pelikhan@v0.2.11 从不读取目标译文
+            #    Markdown，它的增量完全依赖 translationsDir/<lang>.json 缓存（由上面的
+            #    actions/cache 恢复）。预拷旧文件会让下面的"译文完整性"校验把旧文件
+            #    误判成本次产出，重新制造"全绿但没翻译"的静默失败。
+            - name: Stage EN sources (flatten locale dirs)
+              id: stage
+              env:
+                  CHUNK_FILES: ${{ matrix.files }}
+                  CONTENT_ROOT: ${{ env.CONTENT_ROOT }}
+                  STAGING_DIR: ${{ env.STAGING_DIR }}
+              run: |
+                  set -euo pipefail
+                  STAGE="$STAGING_DIR"
+                  rm -rf "$STAGE"
+                  STAGE_FILES=""
+                  for f in $(echo "$CHUNK_FILES" | tr ';' '\n'); do
+                    [ -z "$f" ] && continue
+                    [ -f "$f" ] || {
+                      echo "::error::源文件不存在: $f（该 EN 文件可能已在本次 push 中被删除/重命名）。"
+                      echo "::error::0.4.3 起 detect 会先过滤已删除文件；若仍看到本错误，请执行 pnpm exec astro-sveltia-pages init:i18n 升级工作流后重跑。"
+                      exit 1
+                    }
+                    rel="${f#"$CONTENT_ROOT"/}"              # {collection}/en/{slug}.md
+                    coll="$(dirname "$(dirname "$rel")")"    # {collection}
+                    slug="$(basename "${f%.md}")"            # {slug}
+                    mkdir -p "$STAGE/$coll"
+                    cp "$f" "$STAGE/$coll/$slug.md"
+                    STAGE_FILES="${STAGE_FILES:+$STAGE_FILES;}$STAGE/$coll/$slug.md"
+                  done
+                  [ -n "$STAGE_FILES" ] || { echo "::error::暂存失败，没有可翻译的源文件"; exit 1; }
+                  echo "stage_files=$STAGE_FILES" >> "$GITHUB_OUTPUT"
+                  # 记录源文件清单，供后续"译文完整性"校验与 remap 使用。
+                  echo "$STAGE_FILES" | tr ';' '\n' > "$STAGE/.sources"
+                  # 自检：任何暂存路径都不得含两位语言码目录段或 .{lang}. 文件名后缀，
+                  # 否则 pelikhan 会静默过滤，必须在进入翻译前就暴露。
+                  BAD=$(echo "$STAGE_FILES" | tr ';' '\n' | grep -E '/[a-z]{2}(-[a-zA-Z]{2,3})?/|\.[a-z]{2}(-[a-zA-Z]{2,3})?\.mdx?$' || true)
+                  if [ -n "$BAD" ]; then
+                    echo "::error::以下暂存路径会被 pelikhan 过滤，请检查集合名/slug: $BAD"
+                    exit 1
+                  fi
+                  echo "暂存完成: $STAGE_FILES"
+
+            # (修复 0.4.2) 把「译文完整性」校验写成一份脚本供前后两次调用：
+            # 第一次 soft（只报告缺失语言），重试后再 hard（按策略决定失败/部分发布）。
+            # 放在 RUNNER_TEMP 而不是仓库里，避免多出一个需要提交/升级的模板文件。
+            - name: Install translation verifier
+              run: |
+                  set -euo pipefail
+                  VERIFIER="$RUNNER_TEMP/i18n-verify.sh"
+                  cat > "$VERIFIER" <<'VERIFY_EOF'
+                  #!/usr/bin/env bash
+                  # soft = 只报告并输出缺失语言（供干净重试使用）；hard = 重试后按策略收口。
+                  set -euo pipefail
+                  MODE="${1:-soft}"
+                  STAGE="$STAGING_DIR"
+                  [ -f "$STAGE/.sources" ] || { echo "::error::缺少源文件清单 $STAGE/.sources"; exit 1; }
+                  MISSING=""
+                  LANGS=""
+                  TOTAL=0
+                  while IFS= read -r src; do
+                    [ -z "$src" ] && continue
+                    base="${src%.md}"
+                    for L in $(echo "$TARGET_LANGS" | tr ',' ' '); do
+                      TOTAL=$((TOTAL + 1))
+                      # pelikhan 用 lang: to.toLowerCase() 渲染 filename_template，
+                      # 因此 zh-CN 的译文文件名是 {slug}.zh-cn.md（全小写）。
+                      LL="$(echo "$L" | tr '[:upper:]' '[:lower:]')"
+                      if [ ! -s "$base.$LL.md" ]; then
+                        MISSING="$MISSING $src→$L"
+                        case ",$LANGS," in
+                          *",$L,"*) ;;
+                          *) LANGS="${LANGS:+$LANGS,}$L" ;;
+                        esac
+                      fi
+                    done
+                  done < "$STAGE/.sources"
+                  if [ "$TOTAL" -eq 0 ]; then
+                    echo "::error::源文件清单为空，翻译任务未执行。"
+                    exit 1
+                  fi
+                  COUNT="$(echo "$MISSING" | wc -w | tr -d ' ')"
+                  {
+                    echo "missing_count=$COUNT"
+                    echo "missing_langs=$LANGS"
+                    echo "produced=$((TOTAL - COUNT))"
+                  } >> "$GITHUB_OUTPUT"
+                  if [ "$COUNT" -eq 0 ]; then
+                    echo "✅ 译文完整：$TOTAL 个 (文件 × 语言) 全部产出。"
+                    exit 0
+                  fi
+                  echo "::warning::译文缺失 $COUNT 项（缺失语言: $LANGS）。"
+                  echo "缺失清单:$MISSING"
+                  echo "暂存目录实际内容："
+                  find "$STAGE" -type f -printf '  %p (%s bytes)\n' | head -80 || true
+                  {
+                    echo "### ⚠️ 缺失译文"
+                    echo ""
+                    echo "$COUNT 项；语言：$LANGS"
+                    echo ""
+                    echo '```'
+                    echo "$MISSING"
+                    echo '```'
+                  } >> "$GITHUB_STEP_SUMMARY"
+                  if [ "$MODE" = "hard" ]; then
+                    if [ "${ALLOW_PARTIAL_TRANSLATIONS:-true}" = "true" ]; then
+                      echo "::warning::ALLOW_PARTIAL_TRANSLATIONS=true：发布已产出的 $((TOTAL - COUNT)) 篇译文；"
+                      echo "::warning::缺失语言会在下次 EN 变更时自动补翻（缓存里没有伪译文）。"
+                      exit 0
+                    fi
+                    echo "::error::干净重试后仍有译文缺失，终止发布。"
+                    echo "::error::如需「有几个语言成功就先发几个」，把 env.ALLOW_PARTIAL_TRANSLATIONS 设为 true。"
+                    exit 1
+                  fi
+                  exit 0
+                  VERIFY_EOF
+                  chmod +x "$VERIFIER"
+                  echo "校验脚本已写入 $VERIFIER"
+
+            # 翻译：复用现成 Action（remark AST 解析，代码块/链接天然保留）。
+            # 固定到 v0.2.11，避免浮动 @v0 随上游变更引入回归。
             - name: Translate chunk ${{ matrix.i }}
-              uses: pelikhan/action-continuous-translation@v0
+              uses: pelikhan/action-continuous-translation@v0.2.11
+              # (修复 0.4.1) 关键：Docker action 的 with 输入会变成 INPUT_* 变量，
+              # 但容器内 GenAIScript 2.3.9 只认下面这些无前缀 / GENAISCRIPT_* 变量。
+              # 少写这一块 → provider 无凭证 → 静默回退 github:openai/gpt-4o →
+              # 全部语言认证失败、0 篇译文、genaiscript 仍报 success（见文件头注释）。
+              env:
+                  OPENAI_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+                  OPENAI_API_BASE: ${{ env.OPENAI_API_BASE }}
+                  GENAISCRIPT_DEFAULT_MODEL: "openai:${{ env.TRANSLATION_MODEL }}"
+                  GENAISCRIPT_MODEL_TRANSLATION: "openai:${{ env.TRANSLATION_MODEL }}"
+                  GENAISCRIPT_MODEL_VALIDATION: "openai:${{ env.TRANSLATION_MODEL }}"
               with:
                   source: en
-                  lang: ${{ env.TARGET_LANGS }} # 一次输出全部目标语言
-                  files: ${{ matrix.files }} # 仅本分片的变更文件（分号分隔）
+                  lang: ${{ env.TARGET_LANGS }}
+                  files: ${{ steps.stage.outputs.stage_files }}
+                  # 显式固定译文命名，避免上游默认值变化导致 remap 找不到文件。
+                  # 默认 {{dirname}}/{{basename}}.{{lang}}{{extname}} → 与源文件同目录。
+                  filename_template: "{{dirname}}/{{basename}}.{{lang}}{{extname}}"
+                  translations_dir: ${{ env.TRANSLATIONS_DIR }}
+                  # 以下三项保留只为兼容上游未来版本；真正的凭证来源是上面的 step env。
                   openai_api_key: ${{ secrets.DEEPSEEK_API_KEY }}
-                  openai_api_base: https://api.deepseek.com
-                  # deepseek-v4-flash（非思维模式，最便宜、低延迟、128K 上下文）。
-                  # GenAIScript 模型 id 格式为 provider:model；openai_api_base 已指向 DeepSeek，故写 openai:deepseek-v4-flash。
-                  model_alias: "translation: openai:deepseek-v4-flash"
+                  openai_api_base: ${{ env.OPENAI_API_BASE }}
+                  # GenAIScript 模型 id 格式为 provider:model。
+                  model_alias: "translation: openai:${{ env.TRANSLATION_MODEL }}"
                   instructions: |
                       仅翻译正文与可翻译字段；
                       严禁翻译：slug、图片/媒体路径、以 http(s):// 开头的外链、代码块与行内代码。
-                      保留人工译文：目标语言文件中若已有人工修正的译文，只更新“英文源发生变动”的段落，
-                      未变动段落必须原样保留，绝不允许整体覆盖重写已有译文。
-                  glossary_file: i18n/glossary.md # 品牌名/术语白名单（保持不变）
-                  # 限流/分片调优（按需打开，缓解 DeepSeek 速率限制）：
-                  # max_translation_tokens: 8000   # 单篇超长时分片，单次调用 token 上限
-                  # max_validation_tokens: 4000    # 质量自检分片上限
+                      严格保留源文档的 Markdown 结构、frontmatter 字段名与 HTML/组件标签，
+                      不得改写链接目标、不得增删列表项或重新排版。
+                      必须输出完整译文，不得输出摘要、省略或占位文本。
+                      MANDATORY OUTPUT FORMAT (fixes 0.4.2 "No translations found"):
+                      The input wraps each node in markers like ┌T001┐...└T001┘. These are INPUT markers only.
+                      Respond with ONE fenced code region per HASH, using three backticks and the HASH as the
+                      language label, e.g. ```T001 followed by the translated text and a closing ``` fence.
+                      NEVER echo ┌ / └ / ┐ / ┘ characters or the input markers back; they are not valid output.
+                      Never put all translations inside a single code block, and never wrap the whole response.
+                      Each HASH must appear exactly once; without fenced code regions the result is discarded.
+                  glossary_file: i18n/glossary.md
 
-            # 路径适配：把 Action 默认输出映射到 Sveltia 的 i18n 文件结构
-            - name: Remap to Sveltia layout
-              if: env.I18N_STRUCTURE == 'multiple_folders'
-              run: bash scripts/remap-translations.sh "$TARGET_LANGS" "$CONTENT_ROOT" "$I18N_STRUCTURE"
-
-            # (优化6) 自检 + 提交到共享 batch 分支（带 --force-with-lease 与重试，防并发/手推冲突）
-            - name: Self-check & commit to batch branch
+            # (修复 0.3.5) Docker action 以 root 写文件，宿主机 runner（非 root）后续读/写会
+            # 触发 "Permission denied"（0.3.4 日志里 mkdir .genaiscript/cache 直接让 job 失败）。
+            # 这里把生成物归属权收回，且永不因 chown 失败而中断。
+            - name: Reclaim ownership of Docker-generated files
+              if: always()
               run: |
-                  set -uo pipefail
+                  # 分开执行：任一路径不存在时不能让整条 chown 中断（否则其余目录仍是 root 所有）。
+                  for d in "$STAGING_DIR" "$TRANSLATIONS_DIR" .genaiscript; do
+                    [ -e "$d" ] && sudo chown -R "$(id -u):$(id -g)" "$d" 2>/dev/null || true
+                  done
+
+            # (修复 0.3.5 + 0.4.2) 第一遍是非致命校验：只列出缺失的「语言」，
+            # 交给下面的干净重试。0.4.1 在这里直接 exit 1，结果 2 个语言
+            # 解析失败就把另外 13 个已成功语言的译文一起丢弃。
+            - name: Verify translations were produced
+              id: verify
+              env:
+                  TARGET_LANGS: ${{ env.TARGET_LANGS }}
+                  STAGING_DIR: ${{ env.STAGING_DIR }}
+              run: bash "$RUNNER_TEMP/i18n-verify.sh" soft
+
+            # (修复 0.4.2) 上游 runPrompt(cache:true) 会把「模型原样抄回
+            # ┌T000┐ 标记」的坏响应缓存住，内部 5 次重试全是 total:0 的回放，
+            # 永远自愈不了。必须清缓存 + 换一次全新的 action 进程。
+            - name: Prepare clean retry for missing languages
+              if: steps.verify.outputs.missing_langs != ''
+              env:
+                  MISSING_LANGS: ${{ steps.verify.outputs.missing_langs }}
+                  TRANSLATIONS_DIR: ${{ env.TRANSLATIONS_DIR }}
+                  STAGING_DIR: ${{ env.STAGING_DIR }}
+              run: |
+                  set -euo pipefail
+                  echo "::notice::缺失语言: $MISSING_LANGS，清理坏缓存后干净重试一次。"
+                  sudo rm -rf .genaiscript 2>/dev/null || rm -rf .genaiscript 2>/dev/null || true
+                  for L in $(echo "$MISSING_LANGS" | tr ',' ' '); do
+                    LL="$(echo "$L" | tr '[:upper:]' '[:lower:]')"
+                    # 该语言的增量缓存可能只有空对象或半截结果，删掉强制整篇重翻。
+                    rm -f "$TRANSLATIONS_DIR/$LL.json"
+                    # 清掉 0 字节占位译文，避免 -s 判断混淆。
+                    find "$STAGING_DIR" -type f -name "*.$LL.md" ! -size +0c -delete 2>/dev/null || true
+                  done
+
+            - name: Retry missing languages once
+              if: steps.verify.outputs.missing_langs != ''
+              uses: pelikhan/action-continuous-translation@v0.2.11
+              env:
+                  OPENAI_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+                  OPENAI_API_BASE: ${{ env.OPENAI_API_BASE }}
+                  GENAISCRIPT_DEFAULT_MODEL: "openai:${{ env.TRANSLATION_MODEL }}"
+                  GENAISCRIPT_MODEL_TRANSLATION: "openai:${{ env.TRANSLATION_MODEL }}"
+                  GENAISCRIPT_MODEL_VALIDATION: "openai:${{ env.TRANSLATION_MODEL }}"
+              with:
+                  source: en
+                  lang: ${{ steps.verify.outputs.missing_langs }}
+                  files: ${{ steps.stage.outputs.stage_files }}
+                  filename_template: "{{dirname}}/{{basename}}.{{lang}}{{extname}}"
+                  translations_dir: ${{ env.TRANSLATIONS_DIR }}
+                  openai_api_key: ${{ secrets.DEEPSEEK_API_KEY }}
+                  openai_api_base: ${{ env.OPENAI_API_BASE }}
+                  model_alias: "translation: openai:${{ env.TRANSLATION_MODEL }}"
+                  instructions: |
+                      仅翻译正文与可翻译字段；严禁翻译 slug、媒体路径、外链、代码块与行内代码。
+                      严格保留 Markdown 结构、frontmatter 字段名与 HTML/组件标签。
+                      必须输出完整译文，不得输出摘要、省略或占位文本。
+                      MANDATORY OUTPUT FORMAT (clean retry, fixes "No translations found"):
+                      The input wraps each node in ┌T001┐...└T001┘ markers; those are INPUT only.
+                      Reply with ONE fenced code region per HASH: three backticks, the HASH as the
+                      language label (```T001), the translated text, then a closing ``` fence.
+                      NEVER echo ┌ / └ / ┐ / ┘ or the input markers, never merge all HASHes into
+                      one code block, and never wrap the whole response. This is a fresh retry:
+                      do not reuse any earlier response format.
+                  glossary_file: i18n/glossary.md
+
+            - name: Reclaim ownership after retry
+              if: always() && steps.verify.outputs.missing_langs != ''
+              run: |
+                  for d in "$STAGING_DIR" "$TRANSLATIONS_DIR" .genaiscript; do
+                    [ -e "$d" ] && sudo chown -R "$(id -u):$(id -g)" "$d" 2>/dev/null || true
+                  done
+
+            - name: Verify translations after retry
+              if: steps.verify.outputs.missing_langs != ''
+              env:
+                  TARGET_LANGS: ${{ env.TARGET_LANGS }}
+                  STAGING_DIR: ${{ env.STAGING_DIR }}
+                  ALLOW_PARTIAL_TRANSLATIONS: ${{ env.ALLOW_PARTIAL_TRANSLATIONS }}
+              run: bash "$RUNNER_TEMP/i18n-verify.sh" hard
+
+            # 路径适配：把暂存译文移回 Sveltia 的 multiple_folders 布局
+            # {content_root}/{collection}/{lang}/{slug}.md
+            - name: Remap to Sveltia layout
+              run: bash scripts/remap-translations.sh "$CONTENT_ROOT" "$STAGING_DIR"
+
+            # (修复 0.4.2) 明确校验落盘位置：译文必须放在对应语言文件夹里，
+            # 例如 src/content/blog/fr/<slug>.md，而不是 .../blog/<slug>.fr.md。
+            - name: Verify destination layout
+              run: |
+                  set -euo pipefail
+                  git add -A "$CONTENT_ROOT"
+                  BAD=""
+                  for f in $(git diff --cached --name-only "$CONTENT_ROOT"); do
+                    [ -f "$f" ] || continue
+                    folder="$(basename "$(dirname "$f")")"
+                    ok=0
+                    for L in $(echo "$TARGET_LANGS" | tr ',' ' '); do
+                      [ "$folder" = "$L" ] && { ok=1; break; }
+                    done
+                    [ "$ok" -eq 1 ] || BAD="$BAD $f"
+                  done
+                  if [ -n "$BAD" ]; then
+                    echo "::error::以下译文没有落在 <content_root>/<collection>/<lang>/<slug>.md：$BAD"
+                    exit 1
+                  fi
+                  echo "✅ 译文均落在对应语言目录（例：$CONTENT_ROOT/blog/fr/<slug>.md）。"
+
+            # 自检 + 提交到共享 batch 分支（带 --force-with-lease 与重试，防并发/手推冲突）
+            - name: Self-check & commit to batch branch
+              env:
+                  I18N_ACTOR: ${{ github.actor }}
+                  I18N_PUSHER_EMAIL: ${{ github.event.pusher.email }}
+                  I18N_HEAD_AUTHOR_EMAIL: ${{ github.event.head_commit.author.email }}
+              run: |
+                  set -euo pipefail
                   BR="i18n/batch-${{ github.run_id }}"
                   git add -A "$CONTENT_ROOT"
-                  # 自检：本分片暂存的“非英文”译文若有空文件 → 视为不完整，终止（不写脏数据）
-                  EMPTY=$(git diff --cached --name-only "$CONTENT_ROOT" 2>/dev/null | grep -v '/en/' | while IFS= read -r f; do [ -f "$f" ] && [ ! -s "$f" ] && echo "$f"; done || true)
-                  if [ -n "$EMPTY" ]; then echo "存在空译文，终止发布："; echo "$EMPTY"; exit 1; fi
-                  if [ -z "$(git diff --cached --name-only "$CONTENT_ROOT")" ]; then echo "本分片无译文变动，跳过提交"; exit 0; fi
-                  git config user.name "i18n-bot"
-                  git config user.email "i18n-bot@users.noreply.github.com"
-                  git fetch origin "$BR" || true
+                  # 自检：本次落盘的译文若有空文件 → 视为不完整，终止（不写脏数据）
+                  EMPTY=$(git diff --cached --name-only "$CONTENT_ROOT" | grep -v '/en/' | while IFS= read -r f; do [ -f "$f" ] && [ ! -s "$f" ] && echo "$f"; done || true)
+                  if [ -n "$EMPTY" ]; then echo "::error::存在空译文，终止发布："; echo "$EMPTY"; exit 1; fi
+                  if [ -z "$(git diff --cached --name-only "$CONTENT_ROOT")" ]; then
+                    echo "⚠️ 译文与已有内容一致（无变更），跳过提交。"
+                    exit 0
+                  fi
+                  # 署名优先级：显式配置 > 触发本次工作流的人 > 兜底 noreply。
+                  # 事件字段经 step env 注入，不直接拼进 shell（避免注入）。
+                  I18N_NAME="${COMMIT_AUTHOR_NAME:-$I18N_ACTOR}"
+                  I18N_EMAIL="${COMMIT_AUTHOR_EMAIL:-${I18N_PUSHER_EMAIL:-${I18N_HEAD_AUTHOR_EMAIL:-$I18N_ACTOR@users.noreply.github.com}}}"
+                  git config user.name "$I18N_NAME"
+                  git config user.email "$I18N_EMAIL"
+                  echo "译文提交署名：$I18N_NAME <$I18N_EMAIL>"
+                  git fetch origin "$BR" 2>/dev/null || true
                   git checkout -B "$BR" "origin/$BR" 2>/dev/null || git checkout -b "$BR"
                   git commit -m "i18n: shard ${{ matrix.i }} (EN → ${{ env.TARGET_LANGS }})"
                   ok=0
                   for n in 1 2 3 4 5; do
-                    git fetch origin "$BR" || true
-                    if git rebase "origin/$BR" >/dev/null 2>&1 && git push --force-with-lease origin "$BR"; then ok=1; break; fi
+                    git fetch origin "$BR" 2>/dev/null || true
+                    if git rev-parse --verify "refs/remotes/origin/$BR" >/dev/null 2>&1; then
+                      # 远端已有该分片分支（其它分片先推过，或本轮重试已推过）：
+                      # 变基后带 lease 强推，避免并发分片互相覆盖。
+                      if git rebase "origin/$BR" >/dev/null 2>&1 && git push --force-with-lease origin "$BR"; then ok=1; break; fi
+                      git rebase --abort 2>/dev/null || true
+                    elif git push -u origin "$BR"; then
+                      # (修复 0.4.4) 首次运行：远端还没有 i18n/batch-<run_id>。
+                      # 旧逻辑无条件 `git rebase origin/$BR` →
+                      # "fatal: couldn't find remote ref" ×5 → 译文翻完却发不出去。
+                      ok=1; break
+                    fi
                     sleep 4
                   done
-                  if [ "$ok" -ne 1 ]; then echo "推送 batch 分支失败"; exit 1; fi
+                  if [ "$ok" -ne 1 ]; then
+                    echo "::error::推送 batch 分支失败：$BR（5 次重试均失败）。"
+                    echo "::error::译文缓存已由 Save translation cache 与 translation-logs artifact 保留，重跑不会重复调用模型。"
+                    exit 1
+                  fi
 
-            # 调试日志（每分片留存，便于排查未完成的 (locale, file)）
-            - name: Upload translation logs
+            # (修复 0.3.5) 清理由 root 创建的临时目录；用 sudo 兜底，且不再执行
+            # 会触发 Permission denied 的 mkdir。
+            - name: Clean staging artifacts
               if: always()
-              run: mkdir -p .genaiscript/cache
+              run: |
+                  sudo rm -rf "$STAGING_DIR" .genaiscript 2>/dev/null || rm -rf "$STAGING_DIR" .genaiscript 2>/dev/null || true
+
+            # (修复 0.4.4) 无论发布成功与否，都把本次增量缓存写回 Actions cache。
+            # 只在目录里确实有 <lang>.json 时保存：空目录若被存成"最近一次缓存"，
+            # 下一次 restore-keys 会命中它，造成"缓存已恢复"的假象、重复计费。
+            - name: Check translation cache
+              id: cache_check
+              if: always()
+              run: |
+                  if compgen -G "$TRANSLATIONS_DIR/*.json" > /dev/null; then
+                    echo "has_files=true" >> "$GITHUB_OUTPUT"
+                  else
+                    echo "has_files=false" >> "$GITHUB_OUTPUT"
+                  fi
+
+            - name: Save translation cache
+              if: always() && steps.cache.outputs.cache-hit != 'true' && steps.cache_check.outputs.has_files == 'true'
+              continue-on-error: true
+              uses: actions/cache/save@v4
+              with:
+                  path: i18n-translations
+                  key: i18n-${{ runner.os }}-${{ matrix.i }}-${{ github.run_id }}
+
+            # 调试日志 artifact：if: always()，发布失败时这里就是译文缓存的兜底副本，
+            # 解压出的 *.json 放回 i18n-translations/ 即可免模型调用重建译文。
             - uses: actions/upload-artifact@v4
               if: always()
               with:
                   name: translation-logs-${{ github.run_id }}-${{ matrix.i }}
-                  path: .genaiscript/cache/
+                  path: ${{ env.TRANSLATIONS_DIR }}/
+                  if-no-files-found: ignore
 
     # ── 阶段 3：汇总分片 → 发布（commit 直发 main / pr 待合并）+ 失败告警 ──
     publish:
@@ -314,19 +1174,39 @@ jobs:
 
             - name: Collect chunk branches
               id: merge
+              env:
+                  I18N_ACTOR: ${{ github.actor }}
+                  I18N_PUSHER_EMAIL: ${{ github.event.pusher.email }}
+                  I18N_HEAD_AUTHOR_EMAIL: ${{ github.event.head_commit.author.email }}
               run: |
                   set -uo pipefail
                   BR="i18n/batch-${{ github.run_id }}"
+                  # 同一 job 的后续 merge commit 也沿用这套署名。
+                  I18N_NAME="${COMMIT_AUTHOR_NAME:-$I18N_ACTOR}"
+                  I18N_EMAIL="${COMMIT_AUTHOR_EMAIL:-${I18N_PUSHER_EMAIL:-${I18N_HEAD_AUTHOR_EMAIL:-$I18N_ACTOR@users.noreply.github.com}}}"
+                  git config user.name "$I18N_NAME"
+                  git config user.email "$I18N_EMAIL"
+                  echo "I18N_COMMIT_NAME=$I18N_NAME" >> "$GITHUB_OUTPUT"
+                  echo "I18N_COMMIT_EMAIL=$I18N_EMAIL" >> "$GITHUB_OUTPUT"
+                  echo "译文提交署名：$I18N_NAME <$I18N_EMAIL>"
                   git fetch origin "$BR" 2>/dev/null || true
                   if git rev-parse --verify "origin/$BR" >/dev/null 2>&1; then
-                    git config user.name "i18n-bot"
-                    git config user.email "i18n-bot@users.noreply.github.com"
                     git checkout -b "$BR" "origin/$BR"
                     echo "merged=true" >> "$GITHUB_OUTPUT"
                   else
-                    echo "无译文产出（batch 分支不存在）"
                     echo "merged=false" >> "$GITHUB_OUTPUT"
                   fi
+
+            # (修复 0.3.5) translate 未成功时必须显式失败，否则 publish 会打印
+            # "无译文产出"然后整条流水线显示绿色。零译文/零映射已由 translate 内的
+            # Verify 与 remap 步骤 exit 1 捕获；translate 成功但 merged=false 属于
+            # "译文与已有内容一致、无需提交"的合法增量场景，不能误报失败。
+            - name: Fail when translation did not succeed
+              if: needs.translate.result != 'success'
+              run: |
+                  echo "::error::翻译分片未成功完成（translate result: ${{ needs.translate.result }}），没有译文被发布。"
+                  echo "请打开 translate 分片的日志，重点看 Verify translations were produced、Retry missing languages once、Verify destination layout 与 Self-check & commit to batch branch 步骤。"
+                  exit 1
 
             # 发布方式：commit（默认）直接合并到 main 并推送
             - name: Publish to main (commit mode)
@@ -344,7 +1224,7 @@ jobs:
                     sleep 4
                   done
                   git push origin --delete "$BR" || true
-                  if [ "$ok" -ne 1 ]; then echo "推送 main 失败"; exit 1; fi
+                  if [ "$ok" -ne 1 ]; then echo "::error::推送 main 失败"; exit 1; fi
 
             # 发布方式：pr 开 PR 待人工合并（保留复核闸门）
             - name: Open translation PR (pr mode)
@@ -354,6 +1234,8 @@ jobs:
                   token: ${{ secrets.GITHUB_TOKEN }}
                   base: main
                   branch: i18n/batch-${{ github.run_id }}
+                  # 与 commit 模式保持同一署名，避免 PR 里又变回 github-actions[bot]。
+                  author: "${{ steps.merge.outputs.I18N_COMMIT_NAME }} <${{ steps.merge.outputs.I18N_COMMIT_EMAIL }}>"
                   commit-message: "i18n: auto-translate from EN sources"
                   title: "🌐 i18n: 自动翻译（源语言 EN）"
                   body: |
@@ -361,14 +1243,39 @@ jobs:
                       自检已通过，请人工复核机翻质量后合并以正式发布。
                   labels: i18n,automated
 
-            # (优化2) 失败告警：翻译或发布任一步骤失败 → 自动建 issue，避免“静默失败没人知道”
+            # 失败告警：翻译或发布任一步骤失败 → 自动建 issue，避免"静默失败没人知道"
             - name: Alert on failure (create issue)
               if: failure() || needs.translate.result == 'failure'
               uses: actions/github-script@v7
               with:
                   script: |
-                      const title = `i18n-translate failed: run ${context.runId}`;
-                      const body = `翻译工作流执行失败。\n\n运行链接: ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}\n\n请检查翻译 API 凭证 (DEEPSEEK_API_KEY)、限流或译文自检。`;
+                      const result = '${{ needs.translate.result }}';
+                      const title = 'i18n-translate failed: run ' + context.runId;
+                      const body = [
+                        '翻译工作流执行失败（translate: ' + result + '）。',
+                        '',
+                        'i18n 模板版本: v' + (process.env.TEMPLATE_VERSION || '未知（旧版 workflow，无版本标记）'),
+                        '运行链接: ' + context.serverUrl + '/' + context.repo.owner + '/' + context.repo.repo + '/actions/runs/' + context.runId,
+                        '',
+                        '排查顺序：',
+                        '1. translate 分片的 Preflight translation credentials：Key 是否存在、GET /models 是否 200、',
+                        '   TRANSLATION_MODEL 是否在可用模型列表中；',
+                        '2. Translate chunk 日志若出现 "Error connecting to translation model github:openai/gpt-4o"，',
+                        '   说明 DeepSeek 凭证/模型别名未被 GenAIScript 读取 —— 这是 0.4.0 及更早模板的通病：',
+                        '   升级 astro-sveltia-pages 并重跑 pnpm exec astro-sveltia-pages init:i18n，提交三份生成文件。',
+                        '3. detect 的 Verify i18n template version：模板版本是否与 lockfile / package.json 一致；',
+                        '   不一致说明升级依赖后没重跑 init:i18n，旧 workflow 会静默产出 0 篇译文。',
+                        '4. Verify translations were produced 的缺失清单（文件→语言）与 Retry missing languages once；',
+                        '   若日志里出现 ┌T000┐ 被原样抄回 / "No translations found"，说明模型没按代码围栏格式输出（0.4.2 已加强 instructions 并在清缓存后重试）。',
+                        '5. Verify destination layout：译文必须位于 <content_root>/<collection>/<lang>/<slug>.md。',
+                        '6. DEEPSEEK_API_KEY 余额、No files or not matching languages selected.（源文件路径/暂存目录问题）。',
+                        '7. Self-check & commit to batch branch：若报「推送 batch 分支失败」并反复出现',
+                        '   "fatal: couldn\'t find remote ref"，说明用的是 0.4.3 及更早模板（首次创建 batch',
+                        '   分支时无条件 rebase 一个还不存在的远端 ref）：升级 0.4.4 并重跑 init:i18n。',
+                        '8. 译文缓存：0.4.4 起 Save translation cache 用 always() 保存，发布失败也不丢；',
+                        '   兜底副本在 artifact translation-logs-<run_id>-<shard>，把解压出的 *.json 放回',
+                        '   i18n-translations/ 后重跑，可免模型调用直接重建译文。'
+                      ].join('\n');
                       await github.rest.issues.create({
                         owner: context.repo.owner,
                         repo: context.repo.repo,

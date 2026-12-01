@@ -157,7 +157,7 @@ All configuration lives in the `sveltia({ ... })` options object. The integratio
 
 ### Authentication (GitHub OAuth)
 
-The package does not host OAuth endpoints itself. Instead it ships the exact edge function used in production by real deployments. The OAuth logic (state signing, token exchange, `postMessage` handover) is platform agnostic; only the runtime accessors differ, so the same implementation runs on Cloudflare Pages, EdgeOne Pages, Vercel, Netlify and Deno Deploy. The `init` command auto-detects the platform per request, so a single bundle serves every supported platform.
+The package does not host OAuth endpoints itself. Instead it ships the exact edge function used in production by real deployments. The OAuth logic (state signing, token exchange, `postMessage` handover) is platform agnostic; only the runtime accessors differ, so the same implementation runs on Cloudflare Pages, EdgeOne Pages, Vercel, Netlify and Deno Deploy. The `init` command copies the matching template for the platform selected with `--platform` (default `cloudflare`); Cloudflare and EdgeOne share one bundle that auto-detects the runtime per request.
 
 > **Security:** Since 0.3.0 the GitHub token is posted back **only** to the configured `CMS_ORIGIN` (`https`, or `http://localhost` for local dev) — never to `"*"`. An attacker page that opens the auth popup cannot receive it. The receiving CMS must still verify `event.origin === CMS_ORIGIN`. `CMS_ORIGIN` is **required**; the auth endpoint returns `500` when it is missing or invalid.
 
@@ -172,7 +172,7 @@ The package does not host OAuth endpoints itself. Instead it ships the exact edg
     This will:
 
     - copy the OAuth template to `functions/auth.js` (never overwrites an existing file; exits non-zero with a message);
-    - append `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `ENVIRONMENT` and `SITE_URL` to `.env.example` (existing keys are skipped, never duplicated);
+    - append `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `ENVIRONMENT`, `SITE_URL` and `CMS_ORIGIN` to `.env.example` (existing keys are skipped, never duplicated);
     - print the GitHub OAuth App setup steps and the required callback URL (`{siteUrl}/auth`).
 
 2. Create a GitHub OAuth App at <https://github.com/settings/developers> with the authorization callback URL `{siteUrl}/auth`.
@@ -197,7 +197,7 @@ The EdgeOne Pages deployment is the same flow with two differences: the function
     pnpm exec astro-sveltia-pages init --platform edgeone --site-url https://example.com
     ```
 
-    This copies the EdgeOne template to `edge-functions/auth.js` and writes the same four variables to `.env.example`. The default platform is `cloudflare`, so `--platform cloudflare` (or no flag) keeps the previous behaviour.
+    This copies the EdgeOne template to `edge-functions/auth.js` and writes the same five variables to `.env.example`. The default platform is `cloudflare`, so `--platform cloudflare` (or no flag) keeps the previous behaviour.
 
 2. Create a GitHub OAuth App at <https://github.com/settings/developers> with the authorization callback URL of the **EdgeOne domain**: `https://{your-edgeone-domain}/auth`.
 
@@ -888,7 +888,7 @@ vp test
 vp pack
 ```
 
-`vp run build:templates` regenerates the deployable function templates (`templates/functions/auth.js` and `templates/edge-functions/auth.js`) from `src/functions`, and copies the i18n workflow templates from `templates/i18n/` into `dist/templates/i18n/`; `vp run build` runs it before packaging.
+`vp run build:templates` regenerates the deployable function templates (`templates/auth.js`, `templates/vercel-auth.js`, `templates/netlify-auth.js` and `templates/deno-auth.js`) from `src/functions`, and copies the i18n workflow templates from `templates/i18n/` into `dist/templates/i18n/`; `vp run build` runs it before packaging.
 
 Use `vp run format` to format code and `vp run format:check` to verify formatting. See [Code style](docs/code-style.md) for the formatter profile and unsupported rules.
 

@@ -8,6 +8,29 @@ English documentation: [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
+## 0.6.4
+
+### 修复
+
+- **自动检测平台时不再每次请求重复探测。** `adapterFor("auto")` 返回的是适配器对象，此前生成处理器中的 `adapter === "auto"` 判断永远不成立，导致 `detectAdapter()` 每请求执行约 5 次（`getEnv`×3、`getClientIp`、`getOrigin`）。现在改为比较 `adapter.name === "auto"`；源处理器与四个打包入口模板均已修正。
+- **构建期部署提示与每种平台的实际输出路径一致。** `describePlatform` 此前把 EdgeOne 以外一律当作 Cloudflare，导致 Vercel/Netlify/Deno 用户被提示创建 `functions/auth.js`，而 CLI 实际写入的是 `api/auth.js`、`netlify/edge-functions/auth.js` 和 `serve.js`。
+- **生成的后台 HTML 现在会转义。** `appTitle` 经过 HTML 转义、`sveltiaVersion` 经过 URL 编码后才插入 `<title>` 与 CMS 脚本 `src`，选项值中的引号或破坏脚本的字符不再能破坏页面结构。
+- **`extraConfig` 校验更严格。** 现在拒绝 `null` 与数组；值为 `undefined` 的条目会被跳过，不再静默覆盖 `backend` 等必需的生成字段。
+- **开发期 watcher 处理器不再在重载时泄漏。** raw 集合加载器按 watcher 实例跟踪已注册处理器，重新注册前先移除，避免 HMR 期间监听器重复累积。
+- **CMS 配置查找尊重 Astro 项目根目录。** `readCmsConfig()` 接受可选 root（字符串或 `file://` URL），加载器传入 `context.config?.root` 而不再假设 `process.cwd()`；从子目录运行不会再找不到 `config.yml`。
+- **令牌交换增加 10 秒超时，OAuth 响应禁止缓存。** GitHub 令牌 `fetch` 现使用 `AbortController`，所有处理器响应均带 `Cache-Control: no-store`。
+
+### 变更
+
+- **自带的 i18n 工作流、词汇表与 remap 脚本升级到 `0.6.4` 模板。** 新工作流加入按文件的 `autoTranslate` 开关与 staging 目录翻译流程。CI 在构建后运行 `init:i18n --check`，防止提交的模板漂移；`pnpm/action-setup` 固定到锁文件的精确版本（`11.10.0`）。
+- **修正文档漂移**：两份 README 与图片优化指南中的导入路径、schema context API 名称、不支持远程图片的表述、环境变量数量均已与代码一致。
+
+### 迁移
+
+无需操作。升级后建议重跑一次 `init:i18n` 使 i18n 模板版本戳与 `0.6.4` 一致。
+
+---
+
 ## 0.6.3
 
 ### 修复
