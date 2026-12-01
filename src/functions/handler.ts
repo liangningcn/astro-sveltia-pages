@@ -42,16 +42,20 @@ type TokenResponse = {
     error_description?: string;
 };
 
+// OAuth error payloads and the token handover page must never be cached:
+// intermediaries or the browser could otherwise serve a stale token page.
+const NO_STORE_HEADERS = { "Cache-Control": "no-store" } as const;
+
 function jsonResponse(body: unknown, status: number): Response {
     return new Response(JSON.stringify(body), {
         status,
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...NO_STORE_HEADERS },
     });
 }
 
 function htmlResponse(html: string): Response {
     return new Response(html, {
-        headers: { "Content-Type": "text/html; charset=utf-8" },
+        headers: { "Content-Type": "text/html; charset=utf-8", ...NO_STORE_HEADERS },
     });
 }
 
@@ -233,7 +237,13 @@ export function createAuthHandler(options: AuthHandlerOptions = {}): AuthHandler
     return async function handleAuth(context: PlatformContext): Promise<Response> {
         const request = context.request;
         const url = new URL(request.url);
-        const resolvedAdapter = adapter === "auto" ? detectAdapter(context) : adapter;
+        // `adapterFor("auto")` returns the `autoAdapter` object (not the
+        // string `"auto"`), so both selectors must be resolved per request.
+        // Otherwise every call to getEnv/getClientIp/getOrigin re-detects.
+        const resolvedAdapter =
+            adapter === "auto" || adapter.name === "auto"
+                ? detectAdapter(context)
+                : adapter;
 
         if (request.method === "OPTIONS") {
             return preflightResponse(context, url, resolvedAdapter);
@@ -283,9 +293,15 @@ export function createAuthHandler(options: AuthHandlerOptions = {}): AuthHandler
             return jsonResponse({ error: "Invalid or expired state" }, 400);
         }
 
+        const abortController = new AbortController();
+        // Edge runtimes kill long-running functions; bound the upstream call so
+        // a stalled GitHub endpoint cannot hang the whole OAuth exchange.
+        const timeoutId = setTimeout(() => abortController.abort(), 10_000);
+
         try {
             const tokenResponse = await fetchImpl(GITHUB_TOKEN_URL, {
                 method: "POST",
+                signal: abortController.signal,
                 headers: {
                     Accept: "application/json",
                     "Content-Type": "application/json",
@@ -333,6 +349,8 @@ export function createAuthHandler(options: AuthHandlerOptions = {}): AuthHandler
             console.error("Auth error:", error);
 
             return jsonResponse({ error: "Authentication failed" }, 500);
+        } finally {
+            clearTimeout(timeoutId);
         }
     };
 }

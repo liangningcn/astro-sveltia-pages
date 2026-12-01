@@ -1,3 +1,5 @@
+<!-- astro-sveltia-pages i18n template v0.6.3 -->
+
 # Translation Glossary
 
 术语表：下列词在**所有目标语言**中保持原样、不被翻译（机翻容易误译品牌名/产品名/代码标识符）。

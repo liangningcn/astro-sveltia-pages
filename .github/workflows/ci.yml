@@ -13,7 +13,9 @@ jobs:
 
             - uses: pnpm/action-setup@v4
               with:
-                  version: 11
+                  # Pin to the exact version in devEngines / pnpm-lock.yaml so
+                  # CI never drifts to a newer 11.x with different behavior.
+                  version: 11.10.0
 
             - uses: actions/setup-node@v4
               with:
@@ -36,3 +38,8 @@ jobs:
 
             - name: Build package
               run: pnpm run build
+
+            - name: i18n template version gate
+              # This repo dogfoods its own i18n workflow; fail when the
+              # committed workflow/glossary/remap script fall behind.
+              run: node dist/cli.mjs init:i18n --check

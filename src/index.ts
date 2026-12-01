@@ -30,38 +30,84 @@ function buildConfigYaml(config: Record<string, unknown>): string {
     return `${SCHEMA_COMMENT}\n${dump(config, { lineWidth: -1, noRefs: true })}`;
 }
 
+/** Minimal HTML text escaping for values interpolated into element content. */
+function escapeHtml(value: string): string {
+    return value
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+}
+
+/** URL-encodes a value embedded in a URL path segment. */
+function encodePathSegment(value: string): string {
+    return encodeURIComponent(value);
+}
+
 function buildIndexHtml(appTitle: string, sveltiaVersion: string): string {
+    const safeTitle = escapeHtml(appTitle);
+    // The version is interpolated into a URL; encode it so quotes, slashes and
+    // other special characters cannot break out of the `src` attribute.
+    const safeVersion = encodePathSegment(sveltiaVersion);
+
     return `<!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="robots" content="noindex" />
-    <title>${appTitle}</title>
+    <title>${safeTitle}</title>
     <link rel="cms-config-url" href="/${ADMIN_DIR}/config.yml" />
   </head>
   <body>
-    <script src="https://unpkg.com/@sveltia/cms@${sveltiaVersion}/dist/sveltia-cms.js"></script>
+    <script src="https://unpkg.com/@sveltia/cms@${safeVersion}/dist/sveltia-cms.js"></script>
   </body>
 </html>
 `;
 }
 
 /** Human readable description of the deployment platform. */
+const PLATFORM_DESCRIPTORS: Record<
+    PlatformName,
+    { label: string; functionDir: string; fileName: string }
+> = {
+    cloudflare: {
+        label: "Cloudflare Pages",
+        functionDir: "functions",
+        fileName: "auth.js",
+    },
+    edgeone: {
+        label: "EdgeOne Pages",
+        functionDir: "edge-functions",
+        fileName: "auth.js",
+    },
+    vercel: { label: "Vercel", functionDir: "api", fileName: "auth.js" },
+    netlify: {
+        label: "Netlify",
+        functionDir: "netlify/edge-functions",
+        fileName: "auth.js",
+    },
+    deno: { label: "Deno Deploy", functionDir: ".", fileName: "serve.js" },
+};
+
 function describePlatform(platform: PlatformName | undefined): {
     name: PlatformName;
     label: string;
     functionDir: string;
+    functionPath: string;
 } {
-    if (platform === "edgeone") {
-        return {
-            name: "edgeone",
-            label: "EdgeOne Pages",
-            functionDir: "edge-functions",
-        };
-    }
-
-    return { name: "cloudflare", label: "Cloudflare Pages", functionDir: "functions" };
+    const name = platform ?? "cloudflare";
+    const descriptor = PLATFORM_DESCRIPTORS[name];
+    return {
+        name,
+        label: descriptor.label,
+        functionDir: descriptor.functionDir,
+        functionPath:
+            descriptor.functionDir === "."
+                ? descriptor.fileName
+                : `${descriptor.functionDir}/${descriptor.fileName}`,
+    };
 }
 
 /**
@@ -201,7 +247,7 @@ export default function sveltiaPages(options: SveltiaPagesOptions): AstroIntegra
                     `Sveltia CMS admin UI written to /${ADMIN_DIR}/. ` +
                         `Deploy the GitHub OAuth proxy to ${platform.label}: ` +
                         `run "astro-sveltia-pages init --platform ${platform.name}" ` +
-                        `to create ${platform.functionDir}/auth.js.`,
+                        `to create ${platform.functionPath}.`,
                 );
             },
         },

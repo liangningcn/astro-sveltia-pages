@@ -15,15 +15,15 @@ The goal: make `post.data.cover` behave as `ImageMetadata` at runtime and in Typ
 
 `createSchema` generates TypeScript type declarations using `zod-to-ts`. Without intervention, an image field is `z.string()`, which renders as `string` in the generated types — giving you a `string` where you expect `ImageMetadata`.
 
-The fix uses `TypeOverrideMap`, which maps specific Zod schema **instances** (by reference identity) to custom TypeScript AST nodes. An `ImageSchemaCollector` accumulates the exact `z.string()` instances created for image fields as the schema is built:
+The fix uses `TypeOverrideMap`, which maps specific Zod schema **instances** (by reference identity) to custom TypeScript AST nodes. A `SchemaContext.imageSchemas` array accumulates the exact `z.string()` instances created for image fields as the schema is built:
 
 ```typescript
-const imageSchemas: ImageSchemaCollector = { schemas: [] };
-const schema = sveltiaSchema(collection.fields, { imageSchemas });
-// imageSchemas.schemas holds the exact z.string() instances for image fields
+const ctx: SchemaContext = { imageSchemas: [] };
+const schema = buildCollectionSchema(collection.fields, { ctx });
+// ctx.imageSchemas holds the exact z.string() instances for image fields
 
 const overrides: TypeOverrideMap = new Map(
-    imageSchemas.schemas.map((s) => [
+    ctx.imageSchemas.map((s) => [
         s,
         (ts) => ts.factory.createTypeReferenceNode("ImageMetadata"),
     ]),
@@ -44,7 +44,7 @@ This is written into `.astro/types.d.ts` and powers autocomplete on `post.data.c
 Astro detects image fields at build/load time by scanning stored entry data for strings that start with `__ASTRO_IMAGE_`. Normally this prefix is added by the `image()` Zod transform, which runs inside `parseData`. Since `image()` isn't available in `createSchema`, the prefix is injected by wrapping `parseData` in the loader context:
 
 ```typescript
-// wrapContextForImages replaces context.parseData before delegating to the inner glob loader
+// wrapContextWithTransforms replaces context.parseData before delegating to the inner loader
 context.parseData = (opts) => {
     const transformed = transformFieldValues(opts.data, collection.fields);
     return originalParseData({ ...opts, data: transformed });
@@ -63,7 +63,7 @@ The result: `post.data.cover` is a real `ImageMetadata` at runtime.
 
 ## Image path format
 
-Image paths in frontmatter must be **relative to the markdown file** (or a URL for remote images). Absolute project-root paths like `src/assets/image.webp` will not resolve correctly — they get interpreted as relative to the markdown file's directory.
+Image paths in frontmatter must be **relative to the markdown file**. Absolute project-root paths like `src/assets/image.webp` will not resolve correctly — they get interpreted as relative to the markdown file's directory.
 
 ```yaml
 # src/content/posts/hello-world.md
@@ -71,6 +71,8 @@ cover: ../../assets/image.webp   # correct: relative to this file
 cover: src/assets/image.webp     # wrong: resolves to src/content/posts/src/assets/...
 cover: /src/assets/image.webp    # wrong: treated as URL, not a local file
 ```
+
+Remote image URLs are **not** supported by this loader: the `__ASTRO_IMAGE_` prefix is applied to every non-empty image string (including `https://...` values), which makes Astro's asset pipeline treat them as local files. Use a plain `string` widget (not `image`) for remote URLs, and render them with a regular `<img>` tag.
 
 Vite alias paths (e.g. `@/assets/image.webp`) are passed through unchanged and resolved by Vite's alias plugin, provided the alias is configured in `vite.config` or `tsconfig.json` paths and Vite picks it up.
 
@@ -81,7 +83,7 @@ No configuration is needed. Define the collection using only the loader:
 ```typescript
 // src/content.config.ts
 import { defineCollection } from "astro:content";
-import { sveltiaLoader } from "astro-loader-sveltia-cms/loader";
+import { sveltiaLoader } from "astro-sveltia-pages/loader";
 
 const posts = defineCollection({ loader: sveltiaLoader("posts") });
 

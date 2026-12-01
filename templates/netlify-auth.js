@@ -545,15 +545,16 @@ function verifyState(secret, state, now = Date.now()) {
 var GITHUB_AUTHORIZE_URL = "https://github.com/login/oauth/authorize";
 var GITHUB_TOKEN_URL = "https://github.com/login/oauth/access_token";
 var DEFAULT_SCOPE = "repo,user";
+var NO_STORE_HEADERS = { "Cache-Control": "no-store" };
 function jsonResponse(body, status) {
     return new Response(JSON.stringify(body), {
         status,
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...NO_STORE_HEADERS },
     });
 }
 function htmlResponse(html) {
     return new Response(html, {
-        headers: { "Content-Type": "text/html; charset=utf-8" },
+        headers: { "Content-Type": "text/html; charset=utf-8", ...NO_STORE_HEADERS },
     });
 }
 /**
@@ -710,7 +711,10 @@ function createAuthHandler(options = {}) {
     return async function handleAuth(context) {
         const request = context.request;
         const url = new URL(request.url);
-        const resolvedAdapter = adapter === "auto" ? detectAdapter(context) : adapter;
+        const resolvedAdapter =
+            adapter === "auto" || adapter.name === "auto"
+                ? detectAdapter(context)
+                : adapter;
         if (request.method === "OPTIONS")
             return preflightResponse(context, url, resolvedAdapter);
         const clientId = resolvedAdapter.getEnv(context, "GITHUB_CLIENT_ID")?.trim();
@@ -741,10 +745,13 @@ function createAuthHandler(options = {}) {
         if (!state) return jsonResponse({ error: "Missing state" }, 400);
         if (!verifyState(clientSecret, state, now()))
             return jsonResponse({ error: "Invalid or expired state" }, 400);
+        const abortController = new AbortController();
+        const timeoutId = setTimeout(() => abortController.abort(), 1e4);
         try {
             const tokenData = await (
                 await fetchImpl(GITHUB_TOKEN_URL, {
                     method: "POST",
+                    signal: abortController.signal,
                     headers: {
                         Accept: "application/json",
                         "Content-Type": "application/json",
@@ -782,6 +789,8 @@ function createAuthHandler(options = {}) {
         } catch (error) {
             console.error("Auth error:", error);
             return jsonResponse({ error: "Authentication failed" }, 500);
+        } finally {
+            clearTimeout(timeoutId);
         }
     };
 }
