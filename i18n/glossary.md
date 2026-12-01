@@ -1,4 +1,4 @@
-<!-- astro-sveltia-pages i18n template v0.6.3 -->
+<!-- astro-sveltia-pages i18n template v0.6.4 -->
 
 # Translation Glossary
 

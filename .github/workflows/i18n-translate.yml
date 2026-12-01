@@ -1,4 +1,4 @@
-# astro-sveltia-pages i18n template v0.6.3
+# astro-sveltia-pages i18n template v0.6.4
 # .github/workflows/i18n-translate.yml
 #
 # 来源: astro-sveltia-pages —— i18n 自动翻译工作流模板。
@@ -169,7 +169,7 @@ env:
     CONFIG_FILE: "example/astro.config.mjs"
     # 生成本文件的模板版本（由 init:i18n 填入）。detect 阶段会与 lockfile /
     # package.json 里实际安装的包版本比对，不一致即终止，避免继续跑旧快照。
-    TEMPLATE_VERSION: "0.6.3"
+    TEMPLATE_VERSION: "0.6.4"
     # 暂存目录：必须是【非隐藏】目录且路径中不含两位语言码目录段。
     # pelikhan/action-continuous-translation 会过滤含 /xx/ 语言目录的文件，
     # 而 GenAIScript 的 glob 默认忽略以点开头的隐藏目录（0.3.4 的隐藏暂存目录因此失效）。

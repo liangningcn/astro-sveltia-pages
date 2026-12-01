@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# astro-sveltia-pages i18n template v0.6.3
+# astro-sveltia-pages i18n template v0.6.4
 # scripts/remap-translations.sh —— 由 `astro-sveltia-pages init:i18n` 生成。
 #
 # ⚠️ 升级 astro-sveltia-pages 后必须重新运行 `pnpm exec astro-sveltia-pages init:i18n`

@@ -10,6 +10,57 @@ section below.
 
 ---
 
+## 0.6.4
+
+### Fixed
+
+- **Auto-detected OAuth handlers no longer re-detect the platform on every
+  request.** `adapterFor("auto")` returns an adapter object, so the previous
+  `adapter === "auto"` comparison in the generated handler was dead code and
+  `detectAdapter()` ran about five times per request (`getEnv` ×3,
+  `getClientIp`, `getOrigin`). The check now compares `adapter.name === "auto"`;
+  both the source handler and all four bundled entry templates are corrected.
+- **Build-time deployment hints now match the actual output path for every
+  platform.** `describePlatform` previously treated anything other than
+  EdgeOne as Cloudflare, so Vercel/Netlify/Deno users were told to create
+  `functions/auth.js` when the CLI actually writes `api/auth.js`,
+  `netlify/edge-functions/auth.js` and `serve.js` respectively.
+- **Generated admin HTML is now escaped.** `appTitle` is HTML-escaped and
+  `sveltiaVersion` is URL-encoded before being interpolated into `<title>` and
+  the CMS script `src`, so option values containing quotes or script-breaking
+  characters can no longer corrupt the page.
+- **`extraConfig` is validated more strictly.** `null` and arrays are now
+  rejected, and entries whose value is `undefined` are skipped instead of
+  silently overriding required generated fields such as `backend`.
+- **Dev watcher handlers are no longer leaked on reload.** The raw collection
+  loader tracked registered handlers per watcher and removes them before
+  re-registering, preventing duplicate listeners during HMR.
+- **CMS config lookup respects the Astro project root.** `readCmsConfig()`
+  accepts an optional root (string or `file://` URL), and the loader passes
+  `context.config?.root` instead of assuming `process.cwd()`; running from a
+  subdirectory no longer fails to find `config.yml`.
+- **Token exchange has a 10-second timeout and OAuth responses are not cached.**
+  The GitHub token `fetch` now uses an `AbortController` and every handler
+  response carries `Cache-Control: no-store`.
+
+### Changed
+
+- **The dogfooded i18n workflow, glossary and remap script are upgraded to the
+  `0.6.4` template.** The workflow gains a per-file `autoTranslate` switch and
+  a staging-directory translation flow. CI now runs `init:i18n --check` after
+  the build so committed templates cannot drift, and `pnpm/action-setup` is
+  pinned to the exact lockfile version (`11.10.0`).
+- **Documentation drift corrected** in both READMEs and the image-optimization
+  guide: import paths, schema-context API names, the unsupported remote-image
+  claim, and the environment-variable count now match the code.
+
+### Migration
+
+No action required. Re-running `init:i18n` is recommended after upgrading so
+the i18n template stamp matches `0.6.4`.
+
+---
+
 ## 0.6.3
 
 ### Fixed
