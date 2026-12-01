@@ -57,6 +57,7 @@ function createContext(rootDir: string) {
             on: (event: string, handler: (path: string) => void | Promise<void>) => {
                 watchers.handlers[event] = handler;
             },
+            off: vi.fn(),
         },
     } as unknown as LoaderContext;
 

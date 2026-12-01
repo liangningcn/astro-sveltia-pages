@@ -2,7 +2,11 @@ import { defineConfig } from "vite-plus";
 
 // vite-plus's bundled tsdown honours `dts.resolve` at runtime, but its public
 // type predates the option; keep a typed passthrough so `check` stays clean.
-const dtsOptions = { tsgo: true, resolve: false } as never;
+// Use the regular TypeScript compiler for declarations. The experimental
+// `tsgo` backend spawns a native preview binary that writes .d.ts into
+// os.tmpdir(), which fails with "Access is denied" on locked-down Windows
+// temp folders; Oxc requires isolatedDeclarations annotations we don't have.
+const dtsOptions = { resolve: false } as never;
 
 export default defineConfig({
     staged: { "*": "vp check --fix" },
@@ -14,6 +18,7 @@ export default defineConfig({
             "functions/index": "./src/functions/index.ts",
             "functions/internal": "./src/functions/internal.ts",
             "functions/cloudflare": "./src/functions/entries/cloudflare.ts",
+            "functions/workers": "./src/functions/entries/workers.ts",
             "functions/edgeone": "./src/functions/entries/edgeone.ts",
         },
         copy: [{ from: "templates", to: "dist" }],

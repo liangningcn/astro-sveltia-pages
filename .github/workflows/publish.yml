@@ -1,0 +1,151 @@
+name: Publish to npm
+
+# Adapted from joknoll/astro-loader-sveltia-cms (83d3f61) publish.yml.
+# Trust model: build ONE tarball, verify it in isolated consumers, record its
+# SHA-512, then have the publish job download (not rebuild) that exact artifact
+# and confirm npm serves the very same bytes after publishing.
+
+on:
+    push:
+        tags:
+            - "v[0-9]+.[0-9]+.[0-9]+"
+    workflow_dispatch:
+        inputs:
+            publish:
+                description: Publish the selected version tag (off = dry run / build + verify only)
+                type: boolean
+                default: false
+
+permissions:
+    contents: read
+
+concurrency:
+    group: npm-publish-${{ github.ref }}
+
+jobs:
+    build:
+        runs-on: ubuntu-latest
+        timeout-minutes: 20
+        outputs:
+            artifact: ${{ steps.archive.outputs.artifact }}
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  fetch-depth: 0
+                  persist-credentials: false
+
+            - uses: pnpm/action-setup@v4
+              with:
+                  version: 11.10.0
+
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: 22
+                  cache: pnpm
+
+            - name: Verify the release tag
+              if: github.event_name == 'push' || inputs.publish
+              env:
+                  DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+              run: |
+                  version=$(node -p 'require("./package.json").version')
+                  if [[ "$GITHUB_REF_TYPE" != tag || "$GITHUB_REF_NAME" != "v$version" ]]; then
+                      echo "::error::Release tag must match package.json version v$version."
+                      exit 1
+                  fi
+                  if ! git merge-base --is-ancestor HEAD "origin/$DEFAULT_BRANCH"; then
+                      echo "::error::Release tag must point to a commit on $DEFAULT_BRANCH."
+                      exit 1
+                  fi
+
+            - name: Install dependencies
+              run: pnpm install --frozen-lockfile
+
+            - name: Verify the source tree
+              run: |
+                  pnpm run check
+                  pnpm test -- --run
+                  pnpm run check:templates
+                  pnpm run build
+                  # This repo dogfoods its own i18n workflow: the committed
+                  # workflow/glossary/remap stamps must match the CLI version.
+                  node dist/cli.mjs init:i18n --check
+
+            - name: Pack one tarball
+              run: |
+                  pnpm exec vp pm pack --out "$RUNNER_TEMP/astro-sveltia-pages.tgz"
+                  cd "$RUNNER_TEMP"
+                  sha512sum astro-sveltia-pages.tgz > astro-sveltia-pages.tgz.sha512
+
+            - name: Check packed consumers at the Astro floor and workspace version
+              run: bash scripts/check-packed-consumer.sh "$RUNNER_TEMP/astro-sveltia-pages.tgz"
+
+            - name: Confirm and identify the checked artifact
+              id: archive
+              working-directory: ${{ runner.temp }}
+              run: |
+                  sha512sum --check astro-sveltia-pages.tgz.sha512
+                  echo "artifact=npm-package-attempt-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
+            - uses: actions/upload-artifact@v4
+              with:
+                  name: ${{ steps.archive.outputs.artifact }}
+                  path: |
+                      ${{ runner.temp }}/astro-sveltia-pages.tgz
+                      ${{ runner.temp }}/astro-sveltia-pages.tgz.sha512
+                  if-no-files-found: error
+                  retention-days: 90
+                  compression-level: 0
+
+    publish:
+        needs: build
+        if: github.ref_type == 'tag' && (github.event_name == 'push' || inputs.publish)
+        runs-on: ubuntu-latest
+        timeout-minutes: 20
+        permissions:
+            contents: read
+            id-token: write # npm Trusted Publishing (provenance)
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  persist-credentials: false
+
+            - uses: pnpm/action-setup@v4
+              with:
+                  version: 11.10.0
+
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: 22
+
+            - uses: actions/download-artifact@v4
+              with:
+                  name: ${{ needs.build.outputs.artifact }}
+                  path: ${{ runner.temp }}
+
+            - name: Verify the downloaded release artifact
+              working-directory: ${{ runner.temp }}
+              run: sha512sum --check astro-sveltia-pages.tgz.sha512
+
+            - name: Check for an existing publish of this tarball
+              id: registry
+              run: node scripts/check-npm-release.mjs preflight "$RUNNER_TEMP/astro-sveltia-pages.tgz"
+
+            - name: Publish with npm Trusted Publishing
+              id: publish
+              if: steps.registry.outputs.published == 'false'
+              continue-on-error: true
+              # The build job checked the tagged commit. Registry availability
+              # is verified below; a command failure alone is not authoritative.
+              run: >-
+                  timeout --kill-after=10s 180s
+                  pnpm exec vp pm publish "$RUNNER_TEMP/astro-sveltia-pages.tgz"
+                  --access public --provenance --no-git-checks
+
+            - name: Verify registry integrity and downloaded bytes
+              if: "!cancelled() && steps.registry.outcome == 'success'"
+              run: node scripts/check-npm-release.mjs verify "$RUNNER_TEMP/astro-sveltia-pages.tgz"
+
+            - name: Report a successful recovery after a publish error
+              if: steps.publish.outcome == 'failure'
+              run: echo "::warning::The publish command failed, but npm is serving the exact checked tarball."

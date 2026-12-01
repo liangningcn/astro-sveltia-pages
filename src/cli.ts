@@ -11,6 +11,7 @@ import {
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { detectPlatform, isAstroProject } from "./detect-platform.js";
 import {
     computeTargetLangs,
     describeParseError,
@@ -39,7 +40,13 @@ import { LOG_PREFIX } from "./options.js";
 export { I18N_GENERATED_FILES, I18N_TEMPLATE_VERSION } from "./i18n-template-check.js";
 
 /** Deployment platforms the OAuth proxy can be deployed to. */
-export type InitPlatform = "cloudflare" | "edgeone" | "vercel" | "netlify" | "deno";
+export type InitPlatform =
+    | "cloudflare"
+    | "workers"
+    | "edgeone"
+    | "vercel"
+    | "netlify"
+    | "deno";
 
 type PlatformDescriptor = {
     /** Human readable platform name. */
@@ -54,6 +61,11 @@ type PlatformDescriptor = {
     envHint: string;
     /** Where the site URL can be found. */
     siteHint: string;
+    /**
+     * Workers only: Astro projects run the proxy as a server endpoint instead
+     * of a standalone Worker module.
+     */
+    astro?: { template: string; dir: string; fileName: string };
 };
 
 const PLATFORMS: Record<InitPlatform, PlatformDescriptor> = {
@@ -64,6 +76,21 @@ const PLATFORMS: Record<InitPlatform, PlatformDescriptor> = {
         dir: "functions",
         envHint: "the Cloudflare Pages dashboard (Settings -> Environment variables)",
         siteHint: "the Cloudflare Pages dashboard",
+    },
+    workers: {
+        label: "Cloudflare Workers",
+        template: "templates/workers-auth.js",
+        fileName: "workers-auth.js",
+        dir: ".",
+        envHint:
+            "the Cloudflare dashboard (Workers & Pages -> your Worker -> Settings -> Variables & Secrets) or `wrangler secret put <NAME>`",
+        siteHint:
+            "the Worker's custom domain / routes (Cloudflare dashboard or the wrangler config)",
+        astro: {
+            template: "templates/workers-astro-auth.ts",
+            dir: "src/pages",
+            fileName: "auth.ts",
+        },
     },
     edgeone: {
         label: "EdgeOne Pages",
@@ -102,10 +129,9 @@ const PLATFORMS: Record<InitPlatform, PlatformDescriptor> = {
     },
 };
 
-const DEFAULT_PLATFORM: InitPlatform = "cloudflare";
-
 const KNOWN_PLATFORMS: ReadonlySet<string> = new Set([
     "cloudflare",
+    "workers",
     "edgeone",
     "vercel",
     "netlify",
@@ -202,20 +228,41 @@ function readSiteUrlFromArgs(args: string[]): string | undefined {
     return readArgValue(args, "--site-url");
 }
 
-function readPlatformFromArgs(args: string[]): InitPlatform {
+function readPlatformFromArgs(args: string[]): InitPlatform | undefined {
     const value = readArgValue(args, "--platform")?.trim().toLowerCase();
 
     if (!value) {
-        return DEFAULT_PLATFORM;
+        // No flag: the project decides (see detectPlatform).
+        return undefined;
     }
 
     if (!KNOWN_PLATFORMS.has(value)) {
         fail(
-            `unknown --platform "${value}" (expected one of cloudflare, edgeone, vercel, netlify, deno).`,
+            `unknown --platform "${value}" (expected one of ${[...KNOWN_PLATFORMS].join(", ")}).`,
         );
     }
 
     return value as InitPlatform;
+}
+
+/**
+ * Resolves the platform `init` generates for: an explicit `--platform` wins,
+ * otherwise the project config is inspected. The evidence is returned so the
+ * user can see why a platform was picked and override it with the flag.
+ */
+export function resolveInitPlatform(
+    args: string[],
+    cwd: string,
+): { platform: InitPlatform; detected?: string } {
+    const explicit = readPlatformFromArgs(args);
+
+    if (explicit) {
+        return { platform: explicit };
+    }
+
+    const { platform, reason } = detectPlatform(cwd);
+
+    return { platform: platform as InitPlatform, detected: reason };
 }
 
 function hasEnvKey(content: string, key: string): boolean {
@@ -252,9 +299,18 @@ function appendEnvEntries(envExamplePath: string, platform: InitPlatform): void 
 function copyAuthTemplate(platform: InitPlatform, cwd: string): void {
     const descriptor = PLATFORMS[platform];
 
+    // Cloudflare Workers: an Astro project serves /auth from an SSR endpoint,
+    // a plain Worker imports the generated module instead.
+    const targetDescriptor =
+        platform === "workers" && isAstroProject(cwd) && descriptor.astro
+            ? descriptor.astro
+            : descriptor;
     // Prefer the unified auto-detecting template; fall back to the old
     // per-platform layout for packages built before 0.3.0.
-    const candidates = [descriptor.template, `templates/${descriptor.dir}/auth.js`];
+    const candidates = [
+        targetDescriptor.template,
+        `templates/${targetDescriptor.dir}/auth.js`,
+    ];
 
     let templatePath: string | undefined;
 
@@ -273,8 +329,9 @@ function copyAuthTemplate(platform: InitPlatform, cwd: string): void {
         );
     }
 
-    const functionsDir = descriptor.dir === "." ? cwd : join(cwd, descriptor.dir);
-    const target = join(functionsDir, descriptor.fileName);
+    const functionsDir =
+        targetDescriptor.dir === "." ? cwd : join(cwd, targetDescriptor.dir);
+    const target = join(functionsDir, targetDescriptor.fileName);
 
     if (existsSync(target)) {
         console.error(`${LOG_PREFIX} ${target} already exists, skipping.`);
@@ -318,7 +375,13 @@ ${LOG_PREFIX} Next steps:
 
 export function runInit(args: string[], cwd: string = process.cwd()): void {
     const siteUrl = readSiteUrlFromArgs(args);
-    const platform = readPlatformFromArgs(args);
+    const { platform, detected } = resolveInitPlatform(args, cwd);
+
+    if (detected) {
+        console.log(
+            `${LOG_PREFIX} Detected platform: ${PLATFORMS[platform].label} (${detected}). Pass --platform to override.`,
+        );
+    }
 
     copyAuthTemplate(platform, cwd);
     appendEnvEntries(join(cwd, ".env.example"), platform);
@@ -981,7 +1044,7 @@ function readPackageVersion(): string {
 
 const CLI_USAGE = `
 ${LOG_PREFIX} Usage:
-  astro-sveltia-pages init [--platform cloudflare|edgeone|vercel|netlify|deno] [--site-url <url>]
+  astro-sveltia-pages init [--platform cloudflare|workers|edgeone|vercel|netlify|deno] [--site-url <url>]
   astro-sveltia-pages init:i18n [--config <path>] [--content-root <path>]
                                 [--default-locale <lang>] [--locales <list>]
                                 [--project-name <name>]
@@ -999,9 +1062,13 @@ Commands:
 Flags:
   --help, -h      Print this usage and exit.
   --version, -v   Print the package version and exit.
-  --platform      Deployment platform for the OAuth proxy:
-                    cloudflare (default) -> functions/auth.js
-                    edgeone              -> edge-functions/auth.js
+  --platform      Deployment platform for the OAuth proxy. Omit it to detect
+                    the platform from the project (wrangler config, Astro
+                    adapter, functions/ directory, vercel.json, netlify.toml).
+                    cloudflare -> functions/auth.js        (Cloudflare Pages)
+                    workers    -> src/pages/auth.ts       (Astro on Cloudflare Workers)
+                                 or workers-auth.js       (plain Worker)
+                    edgeone    -> edge-functions/auth.js
                     vercel               -> api/auth.js
                     netlify              -> netlify/edge-functions/auth.js
                     deno                 -> serve.js (project root)

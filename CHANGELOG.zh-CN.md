@@ -8,6 +8,111 @@ English documentation: [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
+## 0.6.7
+
+### 新增
+
+- **可信发布工作流**（`.github/workflows/publish.yml`）：`vX.Y.Z` tag 会先与 `package.json` 版本及默认分支校验，随后一次性构建并验证单个 tarball，记录其 SHA-512 并留存 90 天；发布任务下载（而非重建）该产物，通过 npm Trusted Publishing + provenance 上传。
+- **发布后 registry 校验**（`scripts/check-npm-release.mjs`）：同时比对 npm 记录的 integrity 与**实际下载的 tarball 字节**和本地产物，带幂等 preflight 与重试窗口——命令退出失败不再被当作唯一结论。
+- **打包消费者验证**（`scripts/check-packed-consumer.sh`）：把 tarball 以 `file:` 安装进一次性 Astro 项目，在 peer 下限与工作区版本、npm 与隔离 pnpm 两种组合下检查公开类型面与生成的 `/admin` 产物。
+- **工程文档**：新增兼容性矩阵（`docs/compatibility.md`）与发布 runbook（`docs/releases.md`），借鉴自原项目的实践。
+
+### 修复
+
+- **CI 不再因 i18n 模板版本戳过期而失败。** 0.6.5 与 0.6.6 提升了
+  `I18N_TEMPLATE_VERSION`（以及包版本），却没有重新生成三个已提交的 i18n 快照文件——它们仍标记为 `v0.6.4`。结果是自测用的 `init:i18n --check` CI 关卡报
+  `i18n 模板不是最新版本（需要 0.6.6）` 而失败，尽管所有测试都通过。现在三个快照文件
+  （`.github/workflows/i18n-translate.yml`、`i18n/glossary.md`、
+  `scripts/remap-translations.sh`）已通过与用户相同的 `init:i18n` 路径重新标记为 `v0.6.7`，使仓库内快照、随包发布的模板与运行时版本常量重新一致。
+- **声明文件构建不再使用实验性的 `tsgo` 后端。** 该原生预览二进制会把 `.d.ts` 写入
+  `os.tmpdir()`，在权限受限的 Windows 临时目录下会报 “Access is denied”。
+  `vite.config.ts` 现改用常规 TypeScript 编译器生成声明（移除 `tsgo: true`），与 CI 验证任务的实际需求一致。
+
+### 包含的上游改动（0.6.5 + 0.6.6）
+
+本版本基于 0.6.6 基线，因此同时包含未发布到 npm 的 0.6.5 全部工作：Cloudflare Workers 支持、`init` 平台自动检测、构建提示跟随 Astro 适配器、`CMS structure` 构建日志、`workers` 平台取值，以及 0.6.6 针对 Cloudflare Pages / EdgeOne 双部署的平台检测排序修复。详见下方 0.6.5 与 0.6.6 小节。
+
+### 迁移
+
+- 消费者无需任何操作：依赖升级不受影响。
+- 若升级的是提交了该三份 i18n 文件的站点，请照常重跑
+  `pnpm exec astro-sveltia-pages init:i18n`，使其版本戳与 `0.6.7` 一致。
+
+---
+
+## 0.6.6
+
+0.6.5 只打了 git tag，未发布到 npm，因此本版本包含 0.6.5 的全部内容以及下面的修复。
+
+### 修复
+
+- **平台判定改为已部署的代码优先于配置文件。** 同时推送到 Cloudflare Pages 与 EdgeOne Pages 的站点会同时保留 `functions/` 目录和 `edgeone.json`。此前的版本先匹配到 `edgeone.json`，判定为 EdgeOne Pages，导致 `init` 提示生成错误的认证文件。现在各类信号按由强到弱排序：
+    1. wrangler 配置含 `pages_build_output_dir`，或 `@astrojs/cloudflare` 适配器旁边存在非空的 `functions/` 目录：Cloudflare Pages。
+    2. 其他 Astro 适配器；其次是仅使用 `@astrojs/cloudflare` 适配器或 wrangler 配置含 `main` 入口：适配器对应的平台，Cloudflare 对应 Cloudflare Workers。
+    3. 非空的 `functions/`（Cloudflare Pages）或 `edge-functions/`（EdgeOne Pages）目录。两者都存在时判为 Cloudflare Pages。
+    4. `vercel.json`、`netlify.toml`、`edgeone.json`、`deno.json`、`deno.jsonc`。
+    5. 不含 `main` 的 wrangler 配置，最后默认为 Cloudflare Pages。
+
+- **标注双推送。** 项目中存在多个平台的信号时，`init` 会列出次要平台和主平台，例如 `Detected platform: Cloudflare Pages (functions/ directory found; dual deployment: edgeone.json (EdgeOne Pages) too, Cloudflare Pages is primary)`。认证文件仍只为主平台生成；再加 `--platform <名称>` 运行一次 `init` 即可补充其他平台。
+
+- **使用 `@astrojs/cloudflare` 适配器的 Cloudflare Pages 项目**，只要存在 `functions/` 目录就判定为 Pages。0.6.5 中“构建提示指向 Workers 端点”的说明现在只适用于没有 `functions/` 目录的项目。
+
+### 迁移
+
+- 单平台部署的项目无需任何操作。
+- 同时部署到 Cloudflare Pages 与 EdgeOne Pages 的站点：不带参数的 `init` 生成 `functions/auth.js`。EdgeOne 部署需要单独一份时，执行 `pnpm exec astro-sveltia-pages init --platform edgeone` 添加 `edge-functions/auth.js`。
+- 建议重跑一次 `init:i18n`，使 i18n 模板版本戳与 `0.6.6` 一致。
+
+---
+
+## 0.6.5
+
+### 新增
+
+- **支持 Cloudflare Workers。** 以 Worker 形式部署的站点（Astro SSR + `@astrojs/cloudflare`，或纯模块 Worker）现在无需 `functions/` 目录即可运行 GitHub OAuth 代理：
+    - Astro 项目生成服务端端点 `src/pages/auth.ts`（`prerender = false`），通过 `import { env } from "cloudflare:workers"` 读取 Worker 绑定，并把 `/auth` 转发给本包的 Cloudflare 处理器。导出 `GET`、`POST` 与 `OPTIONS`。
+    - 纯 Worker 生成 `workers-auth.js`，一个自包含的模块 Worker，带 `default { fetch(request, env, ctx) }` 处理器，可在你自己的 Worker 中调用，或直接部署。
+    - `astro-sveltia-pages/functions/workers` 导出同一个模块处理器，供直接从包中导入的项目使用。
+- **`init` 自动判定部署平台。** 省略 `--platform` 时，`init` 会只读地检查项目并打印判定依据：`@astrojs/cloudflare` 适配器或 wrangler 的 `main` 入口判定为 Workers；wrangler 的 `pages_build_output_dir` 或 `functions/` 目录判定为 Cloudflare Pages；`vercel.json`、`netlify.toml`、`edgeone.json`、`deno.json` 以及对应的 Astro 适配器选择其余平台。显式 `--platform` 始终优先。两份 README 均收录了判定表。
+- **构建期部署提示跟随 Astro 适配器。** 未显式设置 `platform` 时，`astro build` 结束时输出的提示会指向为判定平台实际生成的文件。
+- **构建日志输出生成的 CMS 结构。** 新增一行 `CMS structure: …`，列出每个集合（folder 与 `save_all_locales`）、i18n 结构、语言列表与默认语言，以及媒体目录，无需打开 `config.yml` 即可核对布局。两份 README 将该布局记录为多语言站点的标准结构。
+- **新增 `workers` 平台值。** `platform` 配置项与 `init --platform` 均可使用。
+
+### 修复
+
+- **CORS 预检响应不再可缓存。** 对 `OPTIONS` 请求返回的 `204` 响应现在与其他 OAuth 响应一样带 `Cache-Control: no-store`，与 0.6.4 的说明保持一致。
+
+### 迁移
+
+- **Astro 部署在 Cloudflare Workers：** 执行 `pnpm exec astro-sveltia-pages init`（无需参数）。它会创建 `src/pages/auth.ts`；已存在的认证文件绝不会被覆盖，手写的端点可以保留。该端点导入 `cloudflare:workers`，因此 `astro check` 需要 Worker 类型声明（`wrangler types` 或 `@cloudflare/workers-types`）。
+- **Cloudflare Pages 上使用 `@astrojs/cloudflare` 适配器：** 构建提示现在指向 Workers 端点。保留你的 `functions/auth.js`，并传入 `platform: "cloudflare"`（或 `init --platform cloudflare`）即可恢复 Pages 提示。
+- 升级后建议重跑一次 `init:i18n` 使 i18n 模板版本戳与 `0.6.5` 一致。
+
+---
+
+## 0.6.4
+
+### 修复
+
+- **自动检测平台时不再每次请求重复探测。** `adapterFor("auto")` 返回的是适配器对象，此前生成处理器中的 `adapter === "auto"` 判断永远不成立，导致 `detectAdapter()` 每请求执行约 5 次（`getEnv`×3、`getClientIp`、`getOrigin`）。现在改为比较 `adapter.name === "auto"`；源处理器与四个打包入口模板均已修正。
+- **构建期部署提示与每种平台的实际输出路径一致。** `describePlatform` 此前把 EdgeOne 以外一律当作 Cloudflare，导致 Vercel/Netlify/Deno 用户被提示创建 `functions/auth.js`，而 CLI 实际写入的是 `api/auth.js`、`netlify/edge-functions/auth.js` 和 `serve.js`。
+- **生成的后台 HTML 现在会转义。** `appTitle` 经过 HTML 转义、`sveltiaVersion` 经过 URL 编码后才插入 `<title>` 与 CMS 脚本 `src`，选项值中的引号或破坏脚本的字符不再能破坏页面结构。
+- **`extraConfig` 校验更严格。** 现在拒绝 `null` 与数组；值为 `undefined` 的条目会被跳过，不再静默覆盖 `backend` 等必需的生成字段。
+- **开发期 watcher 处理器不再在重载时泄漏。** raw 集合加载器按 watcher 实例跟踪已注册处理器，重新注册前先移除，避免 HMR 期间监听器重复累积。
+- **CMS 配置查找尊重 Astro 项目根目录。** `readCmsConfig()` 接受可选 root（字符串或 `file://` URL），加载器传入 `context.config?.root` 而不再假设 `process.cwd()`；从子目录运行不会再找不到 `config.yml`。
+- **令牌交换增加 10 秒超时，OAuth 响应禁止缓存。** GitHub 令牌 `fetch` 现使用 `AbortController`，所有处理器响应均带 `Cache-Control: no-store`。
+
+### 变更
+
+- **自带的 i18n 工作流、词汇表与 remap 脚本升级到 `0.6.4` 模板。** 新工作流加入按文件的 `autoTranslate` 开关与 staging 目录翻译流程。CI 在构建后运行 `init:i18n --check`，防止提交的模板漂移；`pnpm/action-setup` 固定到锁文件的精确版本（`11.10.0`）。
+- **修正文档漂移**：两份 README 与图片优化指南中的导入路径、schema context API 名称、不支持远程图片的表述、环境变量数量均已与代码一致。
+
+### 迁移
+
+无需操作。升级后建议重跑一次 `init:i18n` 使 i18n 模板版本戳与 `0.6.4` 一致。
+
+---
+
 ## 0.6.3
 
 ### 修复

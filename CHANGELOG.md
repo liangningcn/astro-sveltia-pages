@@ -10,6 +10,218 @@ section below.
 
 ---
 
+## 0.6.7
+
+### Added
+
+- **Trusted publishing workflow** (`.github/workflows/publish.yml`): a `vX.Y.Z`
+  tag is checked against `package.json` and the default branch, the package is
+  built and verified once into a single tarball, its SHA-512 is recorded for
+  90 days, and the publish job downloads (never rebuilds) that artifact. npm
+  Trusted Publishing with provenance handles the upload.
+- **Post-publish registry verification** (`scripts/check-npm-release.mjs`):
+  compares npm's recorded integrity _and_ the actually downloaded tarball bytes
+  against the local artifact, with an idempotent preflight and a retry window —
+  a command failure alone is no longer treated as authoritative.
+- **Packed-consumer verification** (`scripts/check-packed-consumer.sh`): installs
+  the tarball into a throwaway Astro project at the peer floor and workspace
+  version, under both npm and isolated pnpm, and checks the public type surface
+  plus the generated `/admin` output.
+- **Engineering docs**: a compatibility matrix (`docs/compatibility.md`) and a
+  release runbook (`docs/releases.md`), adapted from the original project's
+  practices.
+
+### Fixed
+
+- **CI no longer fails on stale i18n template stamps.** 0.6.5 and 0.6.6 bumped
+  `I18N_TEMPLATE_VERSION` (and the package version) but did not regenerate the
+  three committed i18n snapshot files, which were still stamped `v0.6.4`. As a
+  result the dogfooded `init:i18n --check` CI gate failed with
+  `i18n 模板不是最新版本（需要 0.6.6）` even though every test passed. All three
+  snapshots — `.github/workflows/i18n-translate.yml`, `i18n/glossary.md` and
+  `scripts/remap-translations.sh` — are now restamped to `v0.6.7` through the
+  same `init:i18n` path users run, so the checked-in snapshots, the shipping
+  templates and the runtime version constant agree again.
+- **Declaration build no longer uses the experimental `tsgo` backend.** The
+  native preview binary writes `.d.ts` files into `os.tmpdir()`, which fails
+  with "Access is denied" on locked-down Windows temp folders. `vite.config.ts`
+  now builds declarations with the regular TypeScript compiler (`tsgo: true`
+  removed), matching what the CI verifier job actually needs.
+
+### Included from upstream (0.6.5 + 0.6.6)
+
+This release builds on the 0.6.6 baseline and therefore also contains the
+unreleased 0.6.5 work: Cloudflare Workers support, `init` platform
+auto-detection, the build hint following the Astro adapter, the `CMS structure`
+build log, the `workers` platform value, and the platform-detection ranking
+fix for dual Cloudflare Pages / EdgeOne deployments (0.6.6). See the 0.6.5 and
+0.6.6 sections below for details.
+
+### Migration
+
+- No action required for consumers: dependency upgrades are unaffected.
+- If you are upgrading a site that commits the three i18n files, re-run
+  `pnpm exec astro-sveltia-pages init:i18n` as usual so its stamp matches
+  `0.6.7`.
+
+---
+
+## 0.6.6
+
+0.6.5 was tagged in git but never published to npm, so this release contains
+everything listed under 0.6.5 plus the fix below.
+
+### Fixed
+
+- **Platform detection puts deployed code before config files.** A site pushed
+  to both Cloudflare Pages and EdgeOne Pages keeps its `functions/` directory
+  and its `edgeone.json`. Earlier releases matched `edgeone.json` first and
+  detected EdgeOne Pages, so `init` suggested the wrong auth file. Signals are
+  now ranked, strongest first:
+    1. `pages_build_output_dir` in the wrangler file, or a non-empty
+       `functions/` directory next to the `@astrojs/cloudflare` adapter:
+       Cloudflare Pages.
+    2. Other Astro adapters, then the `@astrojs/cloudflare` adapter alone or a
+       wrangler `main` entry: the adapter's platform, Cloudflare Workers for
+       Cloudflare.
+    3. A non-empty `functions/` (Cloudflare Pages) or `edge-functions/`
+       (EdgeOne Pages) directory. Cloudflare Pages wins when both exist.
+    4. `vercel.json`, `netlify.toml`, `edgeone.json`, `deno.json`, `deno.jsonc`.
+    5. A wrangler file without `main`, then the Cloudflare Pages default.
+
+- **Dual deployments are reported.** When the project carries signals for more
+  than one platform, `init` names the secondary platforms and the primary one,
+  for example `Detected platform: Cloudflare Pages (functions/ directory found;
+dual deployment: edgeone.json (EdgeOne Pages) too, Cloudflare Pages is
+primary)`. The auth file is still generated for the primary platform; run
+  `init` again with `--platform <name>` to add another platform.
+
+- **Cloudflare Pages projects using the `@astrojs/cloudflare` adapter are
+  detected as Pages** when they have a `functions/` directory. The 0.6.5 note
+  about the build hint pointing at the Workers endpoint now only applies to
+  projects without a `functions/` directory.
+
+### Migration
+
+- No action needed for single-platform projects.
+- Sites deployed to Cloudflare Pages and EdgeOne Pages: `init` (no flag)
+  generates `functions/auth.js`. Add `edge-functions/auth.js` with
+  `pnpm exec astro-sveltia-pages init --platform edgeone` when the EdgeOne
+  deployment needs its own copy.
+- Re-running `init:i18n` is recommended so the i18n template stamp matches
+  `0.6.6`.
+
+---
+
+## 0.6.5
+
+### Added
+
+- **Cloudflare Workers support.** Sites deployed as a Worker (Astro SSR with
+  `@astrojs/cloudflare`, or a plain module Worker) can now run the GitHub OAuth
+  proxy without a `functions/` directory:
+    - Astro projects get a server endpoint, `src/pages/auth.ts`
+      (`prerender = false`), that reads the Worker bindings through
+      `import { env } from "cloudflare:workers"` and forwards `/auth` to the
+      package's Cloudflare handler. `GET`, `POST` and `OPTIONS` are exported.
+    - Plain Workers get `workers-auth.js`, a self-contained module Worker with a
+      `default { fetch(request, env, ctx) }` handler to call from (or deploy as)
+      your own Worker.
+    - `astro-sveltia-pages/functions/workers` exports the same module handler
+      for projects that import the package instead of copying the template.
+- **`init` detects the deployment platform.** When `--platform` is omitted,
+  `init` inspects the project read-only and prints the evidence it used:
+  the `@astrojs/cloudflare` adapter or a wrangler `main` entry means Workers,
+  a wrangler `pages_build_output_dir` or a `functions/` directory means
+  Cloudflare Pages, and `vercel.json`, `netlify.toml`, `edgeone.json`,
+  `deno.json` and the matching Astro adapters select the other platforms.
+  An explicit `--platform` always wins. The detection table is documented in
+  both READMEs.
+- **The build-time deployment hint follows the Astro adapter.** Without an
+  explicit `platform` option, the hint printed after `astro build` names the
+  artifact `init` would create for the detected platform.
+- **The build log states the generated CMS structure.** A new
+  `CMS structure: …` line lists every collection (folder and
+  `save_all_locales`), the i18n structure, locales and default locale, and the
+  media folders, so the layout can be verified without opening `config.yml`.
+  Both READMEs document this layout as the reference structure for
+  multi-language sites.
+- **`workers` platform value.** Accepted by the `platform` option and by
+  `init --platform`.
+
+### Fixed
+
+- **CORS preflight responses are no longer cacheable.** The `204` answer to
+  `OPTIONS` requests now carries `Cache-Control: no-store` like every other
+  OAuth response, as the 0.6.4 notes already described.
+
+### Migration
+
+- **Astro on Cloudflare Workers:** run `pnpm exec astro-sveltia-pages init`
+  (no flag needed). It creates `src/pages/auth.ts`; an existing auth file is
+  never overwritten, so a hand-written endpoint can stay in place. The
+  endpoint imports `cloudflare:workers`, so `astro check` needs the Worker
+  types (`wrangler types` or `@cloudflare/workers-types`).
+- **Cloudflare Pages with the `@astrojs/cloudflare` adapter:** the build hint
+  now points at the Workers endpoint. Keep your `functions/auth.js` and pass
+  `platform: "cloudflare"` (or `init --platform cloudflare`) to get the Pages
+  hint back.
+- Re-running `init:i18n` is recommended after upgrading so the i18n template
+  stamp matches `0.6.5`.
+
+---
+
+## 0.6.4
+
+### Fixed
+
+- **Auto-detected OAuth handlers no longer re-detect the platform on every
+  request.** `adapterFor("auto")` returns an adapter object, so the previous
+  `adapter === "auto"` comparison in the generated handler was dead code and
+  `detectAdapter()` ran about five times per request (`getEnv` ×3,
+  `getClientIp`, `getOrigin`). The check now compares `adapter.name === "auto"`;
+  both the source handler and all four bundled entry templates are corrected.
+- **Build-time deployment hints now match the actual output path for every
+  platform.** `describePlatform` previously treated anything other than
+  EdgeOne as Cloudflare, so Vercel/Netlify/Deno users were told to create
+  `functions/auth.js` when the CLI actually writes `api/auth.js`,
+  `netlify/edge-functions/auth.js` and `serve.js` respectively.
+- **Generated admin HTML is now escaped.** `appTitle` is HTML-escaped and
+  `sveltiaVersion` is URL-encoded before being interpolated into `<title>` and
+  the CMS script `src`, so option values containing quotes or script-breaking
+  characters can no longer corrupt the page.
+- **`extraConfig` is validated more strictly.** `null` and arrays are now
+  rejected, and entries whose value is `undefined` are skipped instead of
+  silently overriding required generated fields such as `backend`.
+- **Dev watcher handlers are no longer leaked on reload.** The raw collection
+  loader tracked registered handlers per watcher and removes them before
+  re-registering, preventing duplicate listeners during HMR.
+- **CMS config lookup respects the Astro project root.** `readCmsConfig()`
+  accepts an optional root (string or `file://` URL), and the loader passes
+  `context.config?.root` instead of assuming `process.cwd()`; running from a
+  subdirectory no longer fails to find `config.yml`.
+- **Token exchange has a 10-second timeout and OAuth responses are not cached.**
+  The GitHub token `fetch` now uses an `AbortController` and every handler
+  response carries `Cache-Control: no-store`.
+
+### Changed
+
+- **The dogfooded i18n workflow, glossary and remap script are upgraded to the
+  `0.6.4` template.** The workflow gains a per-file `autoTranslate` switch and
+  a staging-directory translation flow. CI now runs `init:i18n --check` after
+  the build so committed templates cannot drift, and `pnpm/action-setup` is
+  pinned to the exact lockfile version (`11.10.0`).
+- **Documentation drift corrected** in both READMEs and the image-optimization
+  guide: import paths, schema-context API names, the unsupported remote-image
+  claim, and the environment-variable count now match the code.
+
+### Migration
+
+No action required. Re-running `init:i18n` is recommended after upgrading so
+the i18n template stamp matches `0.6.4`.
+
+---
+
 ## 0.6.3
 
 ### Fixed

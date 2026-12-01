@@ -177,14 +177,25 @@ export function buildCmsConfig(
 
     if (extraConfig) {
         for (const [key, value] of Object.entries(extraConfig)) {
+            // `undefined` values are dropped by both js-yaml and
+            // JSON.stringify, so letting them overwrite a generated key would
+            // silently omit a required field (e.g. `backend`) from the output.
+            if (value === undefined) {
+                continue;
+            }
             config[key] = value;
         }
     }
 
     // Final key order: generated keys keep their position; extra keys are
-    // appended in `extraConfig` insertion order.
+    // appended in `extraConfig` insertion order. Only report keys that were
+    // actually applied, so `undefined` overrides do not show false conflicts.
     const conflicts = Object.keys(config).filter(
-        (key) => generatedKeys.has(key) && extraConfig && key in extraConfig,
+        (key) =>
+            generatedKeys.has(key) &&
+            extraConfig &&
+            key in extraConfig &&
+            extraConfig[key] !== undefined,
     );
 
     return { config: config as CmsConfig, conflicts };

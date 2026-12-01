@@ -10,6 +10,41 @@ import { describe, expect, it } from "vitest";
 //   2. the artifact ceasing to be self-contained (an `import`/`require`).
 const TEMPLATES = [fileURLToPath(new URL("../templates/auth.js", import.meta.url))];
 
+describe("generated Cloudflare Workers artifacts", () => {
+    it("ships a module Worker with a default fetch handler", () => {
+        const code = readFileSync(
+            fileURLToPath(new URL("../templates/workers-auth.js", import.meta.url)),
+            "utf-8",
+        );
+
+        expect(code).toContain("Cloudflare Workers (module Worker)");
+        // Self-contained: no module statements (the usage sample lives in a comment).
+        expect(code).not.toMatch(/^\s*import\s/m);
+        expect(code).not.toMatch(/^\s*export\s+.*\sfrom\s/m);
+        expect(code).not.toContain("require(");
+        expect(code).not.toContain('postMessage(message, "*")');
+        expect(code).toMatch(/export\s*\{\s*[\w$]+\s+as\s+default\s*\}/);
+        expect(code).toContain("fetch");
+    });
+
+    it("ships the Astro server endpoint with the Worker env wired in", () => {
+        const code = readFileSync(
+            fileURLToPath(
+                new URL("../templates/workers-astro-auth.ts", import.meta.url),
+            ),
+            "utf-8",
+        );
+
+        expect(code).toContain('import { env } from "cloudflare:workers"');
+        expect(code).toContain(
+            'import { onRequest } from "astro-sveltia-pages/functions/cloudflare"',
+        );
+        expect(code).toContain("export const prerender = false");
+        expect(code).toContain("export const GET = auth");
+        expect(code).toContain("export const OPTIONS = auth");
+    });
+});
+
 describe("generated auth templates", () => {
     for (const path of TEMPLATES) {
         it(`is self-contained and never posts to "*" (${path})`, () => {

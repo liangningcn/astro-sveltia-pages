@@ -7,6 +7,18 @@ import type { EntryCollection } from "@sveltia/cms";
 import type { LoaderContext } from "astro/loaders";
 
 /**
+ * Astro reuses the same watcher across reloads while `load()` is called again
+ * for every collection. Track the handlers we registered per watcher so a
+ * reload replaces them instead of stacking duplicate listeners (which caused
+ * a leak and repeated HMR reloads in dev).
+ */
+type WatcherHandlers = {
+    onChange: (path: string) => Promise<void>;
+    onUnlink: (path: string) => void;
+};
+const registeredWatchers = new WeakMap<object, WatcherHandlers>();
+
+/**
  * Loads a `raw`-format folder collection. Sveltia's `raw` format stores each
  * entry as a whole plain-text file with no frontmatter (typically `.astro`,
  * `.txt`, `.json`, `.xml`, `.csv`) and exposes the entire content as a single
@@ -129,9 +141,7 @@ export function loadRawCollection(
                 );
             }
         };
-        context.watcher.on("change", onChange);
-        context.watcher.on("add", onChange);
-        context.watcher.on("unlink", (deletedPath: string) => {
+        const onUnlink = (deletedPath: string): void => {
             if (!isRawFile(deletedPath)) {
                 return;
             }
@@ -140,7 +150,19 @@ export function loadRawCollection(
                 context.store.delete(id);
                 fileToIdMap.delete(deletedPath);
             }
-        });
+        };
+
+        const watcher = context.watcher;
+        const previous = registeredWatchers.get(watcher);
+        if (previous) {
+            watcher.off("change", previous.onChange);
+            watcher.off("add", previous.onChange);
+            watcher.off("unlink", previous.onUnlink);
+        }
+        watcher.on("change", onChange);
+        watcher.on("add", onChange);
+        watcher.on("unlink", onUnlink);
+        registeredWatchers.set(watcher, { onChange, onUnlink });
     })();
 }
 

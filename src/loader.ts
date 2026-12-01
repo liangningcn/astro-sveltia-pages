@@ -171,7 +171,9 @@ export function sveltiaLoader(
     collectionOrName: string | EntryCollection,
     options?: SveltiaLoaderOptions,
 ): SveltiaLoader {
-    const getCollection = (): {
+    const getCollection = (
+        root?: URL,
+    ): {
         collection: FolderCollection | FileBackedCollection;
         config: CmsConfig | null;
     } => {
@@ -179,14 +181,14 @@ export function sveltiaLoader(
         let collection: EntryCollection;
 
         if (typeof collectionOrName === "string") {
-            config = readCmsConfig();
+            config = readCmsConfig(root);
             collection = resolveCollection(config, collectionOrName);
         } else {
             collection = collectionOrName;
             // The object form also works without a generated config file. In
             // that case i18n is unavailable and the folder is used as-is.
             try {
-                config = readCmsConfig();
+                config = readCmsConfig(root);
             } catch {
                 config = null;
             }
@@ -238,7 +240,7 @@ export function sveltiaLoader(
             return buildCollectionSchema(collection);
         },
         load: async (context) => {
-            const { collection, config } = getCollection();
+            const { collection, config } = getCollection(context.config?.root);
             if (isFileBackedCollection(collection)) {
                 return loadFileCollection(collection, context);
             }

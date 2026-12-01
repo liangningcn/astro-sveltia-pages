@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 import type {
     CmsConfig,
@@ -48,8 +49,12 @@ export function isSupportedCollection(
     return isEntryCollection(c) || isFileBackedCollection(c);
 }
 
-export function readCmsConfig(): CmsConfig {
-    const configPath = `${process.cwd()}/${CONFIG_PATH}`;
+export function readCmsConfig(root?: URL | string): CmsConfig {
+    let rootDir = process.cwd();
+    if (root !== undefined) {
+        rootDir = typeof root === "string" ? root : fileURLToPath(root);
+    }
+    const configPath = `${rootDir}/${CONFIG_PATH}`;
     try {
         const raw = readFileSync(configPath, "utf-8");
         const parsed: unknown = JSON.parse(raw);
