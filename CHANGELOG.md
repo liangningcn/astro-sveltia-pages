@@ -10,6 +10,53 @@ section below.
 
 ---
 
+## 0.6.6
+
+0.6.5 was tagged in git but never published to npm, so this release contains
+everything listed under 0.6.5 plus the fix below.
+
+### Fixed
+
+- **Platform detection puts deployed code before config files.** A site pushed
+  to both Cloudflare Pages and EdgeOne Pages keeps its `functions/` directory
+  and its `edgeone.json`. Earlier releases matched `edgeone.json` first and
+  detected EdgeOne Pages, so `init` suggested the wrong auth file. Signals are
+  now ranked, strongest first:
+    1. `pages_build_output_dir` in the wrangler file, or a non-empty
+       `functions/` directory next to the `@astrojs/cloudflare` adapter:
+       Cloudflare Pages.
+    2. Other Astro adapters, then the `@astrojs/cloudflare` adapter alone or a
+       wrangler `main` entry: the adapter's platform, Cloudflare Workers for
+       Cloudflare.
+    3. A non-empty `functions/` (Cloudflare Pages) or `edge-functions/`
+       (EdgeOne Pages) directory. Cloudflare Pages wins when both exist.
+    4. `vercel.json`, `netlify.toml`, `edgeone.json`, `deno.json`, `deno.jsonc`.
+    5. A wrangler file without `main`, then the Cloudflare Pages default.
+
+- **Dual deployments are reported.** When the project carries signals for more
+  than one platform, `init` names the secondary platforms and the primary one,
+  for example `Detected platform: Cloudflare Pages (functions/ directory found;
+dual deployment: edgeone.json (EdgeOne Pages) too, Cloudflare Pages is
+primary)`. The auth file is still generated for the primary platform; run
+  `init` again with `--platform <name>` to add another platform.
+
+- **Cloudflare Pages projects using the `@astrojs/cloudflare` adapter are
+  detected as Pages** when they have a `functions/` directory. The 0.6.5 note
+  about the build hint pointing at the Workers endpoint now only applies to
+  projects without a `functions/` directory.
+
+### Migration
+
+- No action needed for single-platform projects.
+- Sites deployed to Cloudflare Pages and EdgeOne Pages: `init` (no flag)
+  generates `functions/auth.js`. Add `edge-functions/auth.js` with
+  `pnpm exec astro-sveltia-pages init --platform edgeone` when the EdgeOne
+  deployment needs its own copy.
+- Re-running `init:i18n` is recommended so the i18n template stamp matches
+  `0.6.6`.
+
+---
+
 ## 0.6.5
 
 ### Added

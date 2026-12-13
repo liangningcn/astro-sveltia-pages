@@ -9,7 +9,7 @@
  * and at the Astro adapter. An explicit `--platform` / `platform` option
  * always wins.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
 /** Platforms the OAuth proxy can be generated for. */
@@ -25,15 +25,40 @@ export type DetectedPlatform = {
     platform: DeployPlatform;
     /** What the decision is based on; printed so the user can verify it. */
     reason: string;
+    /** Other platforms the project also carries deployment evidence for. */
+    alsoDeploysTo: DeployPlatform[];
 };
 
-/** Platform-exclusive config files, checked before anything else. */
+const PLATFORM_LABELS: Record<DeployPlatform, string> = {
+    cloudflare: "Cloudflare Pages",
+    workers: "Cloudflare Workers",
+    edgeone: "EdgeOne Pages",
+    vercel: "Vercel",
+    netlify: "Netlify",
+    deno: "Deno Deploy",
+};
+
+/**
+ * Platform config files. On their own they select the platform; next to code
+ * that runs on another platform (a `functions/` directory, an Astro adapter,
+ * a wrangler entry) they mark a secondary deployment target.
+ */
 const PLATFORM_CONFIGS: [DeployPlatform, string][] = [
     ["vercel", "vercel.json"],
     ["netlify", "netlify.toml"],
     ["deno", "deno.json"],
     ["deno", "deno.jsonc"],
     ["edgeone", "edgeone.json"],
+];
+
+/**
+ * Directories whose code only runs on one platform. Deployed code outranks
+ * config files: a site pushed to both Cloudflare Pages and EdgeOne Pages keeps
+ * its `functions/` directory, so Cloudflare Pages stays the primary platform.
+ */
+const PLATFORM_CODE_DIRS: [DeployPlatform, string][] = [
+    ["cloudflare", "functions"],
+    ["edgeone", "edge-functions"],
 ];
 
 const WRANGLER_FILES = ["wrangler.jsonc", "wrangler.json", "wrangler.toml"];
@@ -235,76 +260,154 @@ function adapterFromName(name: string): (typeof ASTRO_ADAPTERS)[number] | undefi
     return ASTRO_ADAPTERS.find((entry) => name.includes(entry.pkg));
 }
 
+/** Whether a directory exists and holds at least one entry. */
+function hasEntries(cwd: string, dir: string): boolean {
+    const path = join(cwd, dir);
+
+    if (!existsSync(path)) {
+        return false;
+    }
+
+    try {
+        return readdirSync(path).length > 0;
+    } catch {
+        return false;
+    }
+}
+
+type Signal = {
+    platform: DeployPlatform;
+    /** Why this platform was detected; printed for the primary platform. */
+    reason: string;
+    /** Short name of the evidence, listed for secondary platforms. */
+    source: string;
+};
+
 /**
- * Resolves the deployment platform of the project in `cwd`.
+ * Every deployment signal found in the project, strongest first. The first
+ * entry decides the platform; later entries with a different platform are
+ * reported as secondary deployment targets.
  *
  * Priority:
- *  1. Platform-exclusive config files (`vercel.json`, `netlify.toml`, …).
- *  2. Cloudflare: a wrangler file with `pages_build_output_dir` is Pages; the
- *     `@astrojs/cloudflare` adapter or a wrangler `main` entry is Workers.
- *  3. Other Astro adapters (`@astrojs/vercel`, `@astrojs/netlify`, …).
- *  4. An existing `functions/` directory (Cloudflare Pages).
- *  5. Fallback: Cloudflare Pages.
+ *  1. Cloudflare Pages: `pages_build_output_dir` in the wrangler file, or a
+ *     non-empty `functions/` directory next to the `@astrojs/cloudflare`
+ *     adapter (Workers projects have no `functions/` directory).
+ *  2. Other Astro adapters or a wrangler `main` entry: these decide what the
+ *     build produces.
+ *  3. Code directories that only run on one platform (`functions/`,
+ *     `edge-functions/`). Cloudflare Pages wins a tie.
+ *  4. Platform config files (`vercel.json`, `edgeone.json`, …).
+ *  5. The `@astrojs/cloudflare` adapter alone (Workers), a wrangler file
+ *     without a Worker entry, then the Cloudflare Pages default.
  *
  * `hints.adapterName` (the runtime value Astro hands to the integration) is
  * preferred over the static import scan.
  */
-export function detectPlatform(cwd: string, hints: DetectHints = {}): DetectedPlatform {
-    for (const [platform, file] of PLATFORM_CONFIGS) {
-        if (existsSync(join(cwd, file))) {
-            return { platform, reason: `${file} found` };
-        }
-    }
-
-    const astro = readAstro(cwd);
-    const hinted = hints.adapterName ? adapterFromName(hints.adapterName) : undefined;
-    const adapter = hinted ?? astro.adapter;
-    const wrangler = readWrangler(cwd);
-
-    if (adapter?.platform === "cloudflare") {
-        if (wrangler?.isPages) {
-            return {
-                platform: "cloudflare",
-                reason: `${wrangler.file} declares pages_build_output_dir (Cloudflare Pages)`,
-            };
-        }
-
-        return {
-            platform: "workers",
-            reason: `Astro adapter ${adapter.pkg}${wrangler ? ` + ${wrangler.file}` : ""}`,
-        };
-    }
-
-    if (adapter) {
-        return { platform: adapter.platform, reason: `Astro adapter ${adapter.pkg}` };
-    }
+function collectSignals(
+    cwd: string,
+    adapter: (typeof ASTRO_ADAPTERS)[number] | undefined,
+    wrangler: WranglerInfo | undefined,
+): Signal[] {
+    const signals: Signal[] = [];
+    const cloudflareAdapter = adapter?.platform === "cloudflare" ? adapter : undefined;
 
     if (wrangler?.isPages) {
-        return {
+        signals.push({
             platform: "cloudflare",
             reason: `${wrangler.file} declares pages_build_output_dir (Cloudflare Pages)`,
-        };
+            source: `${wrangler.file} (pages_build_output_dir)`,
+        });
+    } else if (cloudflareAdapter && hasEntries(cwd, "functions")) {
+        signals.push({
+            platform: "cloudflare",
+            reason: `functions/ directory found next to the ${cloudflareAdapter.pkg} adapter (Cloudflare Pages)`,
+            source: "functions/ directory",
+        });
+    }
+
+    if (adapter && !cloudflareAdapter) {
+        signals.push({
+            platform: adapter.platform,
+            reason: `Astro adapter ${adapter.pkg}`,
+            source: `Astro adapter ${adapter.pkg}`,
+        });
+    }
+
+    if (cloudflareAdapter) {
+        signals.push({
+            platform: "workers",
+            reason: `Astro adapter ${cloudflareAdapter.pkg}${wrangler ? ` + ${wrangler.file}` : ""}`,
+            source: `Astro adapter ${cloudflareAdapter.pkg}`,
+        });
     }
 
     if (wrangler?.hasMain) {
-        return {
+        signals.push({
             platform: "workers",
             reason: `${wrangler.file} declares a main Worker entry`,
-        };
+            source: `${wrangler.file} (main entry)`,
+        });
     }
 
-    if (existsSync(join(cwd, "functions"))) {
-        return { platform: "cloudflare", reason: "functions/ directory found" };
+    for (const [platform, dir] of PLATFORM_CODE_DIRS) {
+        if (hasEntries(cwd, dir) && !(platform === "cloudflare" && wrangler?.isPages)) {
+            signals.push({
+                platform,
+                reason: `${dir}/ directory found`,
+                source: `${dir}/ directory`,
+            });
+        }
     }
 
-    if (wrangler) {
-        return {
+    for (const [platform, file] of PLATFORM_CONFIGS) {
+        if (existsSync(join(cwd, file))) {
+            signals.push({ platform, reason: `${file} found`, source: file });
+        }
+    }
+
+    if (wrangler && !wrangler.isPages && !wrangler.hasMain) {
+        signals.push({
             platform: "cloudflare",
             reason: `${wrangler.file} found without a Worker entry`,
-        };
+            source: wrangler.file,
+        });
     }
 
-    return { platform: "cloudflare", reason: "no platform config found (default)" };
+    return signals;
+}
+
+/** Resolves the deployment platform of the project in `cwd`. */
+export function detectPlatform(cwd: string, hints: DetectHints = {}): DetectedPlatform {
+    const astro = readAstro(cwd);
+    const hinted = hints.adapterName ? adapterFromName(hints.adapterName) : undefined;
+    const adapter = hinted ?? astro.adapter;
+    const signals = collectSignals(cwd, adapter, readWrangler(cwd));
+
+    const [primary, ...rest] =
+        signals.length > 0
+            ? signals
+            : [
+                  {
+                      platform: "cloudflare" as DeployPlatform,
+                      reason: "no platform config found (default)",
+                      source: "",
+                  },
+              ];
+    const secondary = rest.filter((signal) => signal.platform !== primary.platform);
+
+    return {
+        platform: primary.platform,
+        reason:
+            secondary.length > 0
+                ? `${primary.reason}; dual deployment: ${secondary
+                      .map(
+                          (signal) =>
+                              `${signal.source} (${PLATFORM_LABELS[signal.platform]})`,
+                      )
+                      .join(", ")} too, ${PLATFORM_LABELS[primary.platform]} is primary`
+                : primary.reason,
+        alsoDeploysTo: [...new Set(secondary.map((signal) => signal.platform))],
+    };
 }
 
 /** Whether `cwd` is an Astro project (an `astro.config.*` file exists). */

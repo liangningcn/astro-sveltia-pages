@@ -230,19 +230,20 @@ Cloudflare Workers 在已经托管站点的 Worker 内运行 OAuth 代理，不�
 
 省略 `--platform` 时，`init` 会只读地检查项目，并打印判定依据，例如 `Detected platform: Cloudflare Workers (Astro adapter @astrojs/cloudflare + wrangler.jsonc)`。传入 `--platform` 可覆盖判定结果。`init` 绝不会覆盖已存在的认证文件。
 
-| 项目中的信号                                                      | 判定平台                 | 生成文件                         |
-| ----------------------------------------------------------------- | ------------------------ | -------------------------------- |
-| Astro 适配器 `@astrojs/cloudflare`，且无 `pages_build_output_dir` | Cloudflare Workers       | `src/pages/auth.ts`              |
-| wrangler 配置含 `main` 入口，且不是 Astro 项目                    | Cloudflare Workers       | `workers-auth.js`                |
-| wrangler 配置含 `pages_build_output_dir`                          | Cloudflare Pages         | `functions/auth.js`              |
-| 存在 `functions/` 目录                                            | Cloudflare Pages         | `functions/auth.js`              |
-| `@astrojs/vercel` 适配器或 `vercel.json`                          | Vercel                   | `api/auth.js`                    |
-| `@astrojs/netlify` 适配器或 `netlify.toml`                        | Netlify                  | `netlify/edge-functions/auth.js` |
-| `@edgeone/astro` 适配器或 `edgeone.json`                          | EdgeOne Pages            | `edge-functions/auth.js`         |
-| `@astrojs/deno` 适配器或 `deno.json` / `deno.jsonc`               | Deno Deploy              | `serve.js`                       |
-| 以上均无                                                          | Cloudflare Pages（默认） | `functions/auth.js`              |
+| 项目中的信号（由强到弱）                                                          | 判定平台                                    | 生成文件                                 |
+| --------------------------------------------------------------------------------- | ------------------------------------------- | ---------------------------------------- |
+| wrangler 配置含 `pages_build_output_dir`                                          | Cloudflare Pages                            | `functions/auth.js`                      |
+| `@astrojs/cloudflare` 适配器，且存在非空的 `functions/` 目录                      | Cloudflare Pages                            | `functions/auth.js`                      |
+| `@astrojs/vercel`、`@astrojs/netlify`、`@edgeone/astro` 或 `@astrojs/deno` 适配器 | Vercel、Netlify、EdgeOne Pages、Deno Deploy | 对应平台的文件                           |
+| `@astrojs/cloudflare` 适配器且无 `functions/`，或 wrangler 配置含 `main` 入口     | Cloudflare Workers                          | `src/pages/auth.ts` 或 `workers-auth.js` |
+| 非空的 `functions/` 目录                                                          | Cloudflare Pages                            | `functions/auth.js`                      |
+| 非空的 `edge-functions/` 目录                                                     | EdgeOne Pages                               | `edge-functions/auth.js`                 |
+| `vercel.json`、`netlify.toml`、`edgeone.json`、`deno.json` / `deno.jsonc`         | Vercel、Netlify、EdgeOne Pages、Deno Deploy | 对应平台的文件                           |
+| wrangler 配置不含 `main` 入口，或以上均无                                         | Cloudflare Pages（默认）                    | `functions/auth.js`                      |
 
-`astro build` 结束时输出的部署提示也使用同一套判定；可在配置中设置 `platform` 固定平台。平台专属的配置文件（`vercel.json`、`netlify.toml`、`edgeone.json`、`deno.json`）优先于 Astro 适配器。
+已部署的代码优先于配置文件。同时推送到 Cloudflare Pages 与 EdgeOne Pages 的站点会保留 `functions/` 目录，因此判定为 Cloudflare Pages，并把 EdgeOne Pages 标为次要平台：`Detected platform: Cloudflare Pages (functions/ directory found; dual deployment: edgeone.json (EdgeOne Pages) too, Cloudflare Pages is primary)`。`init` 只为主平台生成认证文件；再加 `--platform <名称>` 运行一次即可补上第二个平台。
+
+`astro build` 结束时输出的部署提示也使用同一套判定；可在配置中设置 `platform` 固定平台。
 
 #### EdgeOne Pages
 

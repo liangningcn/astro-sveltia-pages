@@ -235,19 +235,20 @@ The generated `src/pages/auth.ts` imports `env` from `cloudflare:workers`, the w
 
 When `--platform` is omitted, `init` inspects the project (read-only) and prints the evidence it used, for example `Detected platform: Cloudflare Workers (Astro adapter @astrojs/cloudflare + wrangler.jsonc)`. Pass `--platform` to override the result. `init` never overwrites an existing auth file.
 
-| Signal in the project                                            | Detected platform  | Generated file                   |
-| ---------------------------------------------------------------- | ------------------ | -------------------------------- |
-| Astro adapter `@astrojs/cloudflare`, no `pages_build_output_dir` | Cloudflare Workers | `src/pages/auth.ts`              |
-| wrangler config with a `main` entry, no Astro project            | Cloudflare Workers | `workers-auth.js`                |
-| wrangler config with `pages_build_output_dir`                    | Cloudflare Pages   | `functions/auth.js`              |
-| `functions/` directory exists                                    | Cloudflare Pages   | `functions/auth.js`              |
-| `@astrojs/vercel` adapter or `vercel.json`                       | Vercel             | `api/auth.js`                    |
-| `@astrojs/netlify` adapter or `netlify.toml`                     | Netlify            | `netlify/edge-functions/auth.js` |
-| `@edgeone/astro` adapter or `edgeone.json`                       | EdgeOne Pages      | `edge-functions/auth.js`         |
-| `@astrojs/deno` adapter or `deno.json` / `deno.jsonc`            | Deno Deploy        | `serve.js`                       |
-| None of the above                                                | Cloudflare Pages   | `functions/auth.js`              |
+| Signal in the project (strongest first)                                                      | Detected platform                           | Generated file                           |
+| -------------------------------------------------------------------------------------------- | ------------------------------------------- | ---------------------------------------- |
+| wrangler config with `pages_build_output_dir`                                                | Cloudflare Pages                            | `functions/auth.js`                      |
+| `@astrojs/cloudflare` adapter next to a non-empty `functions/` directory                     | Cloudflare Pages                            | `functions/auth.js`                      |
+| `@astrojs/vercel`, `@astrojs/netlify`, `@edgeone/astro` or `@astrojs/deno` adapter           | Vercel, Netlify, EdgeOne Pages, Deno Deploy | matching file                            |
+| `@astrojs/cloudflare` adapter without `functions/`, or a wrangler config with a `main` entry | Cloudflare Workers                          | `src/pages/auth.ts` or `workers-auth.js` |
+| Non-empty `functions/` directory                                                             | Cloudflare Pages                            | `functions/auth.js`                      |
+| Non-empty `edge-functions/` directory                                                        | EdgeOne Pages                               | `edge-functions/auth.js`                 |
+| `vercel.json`, `netlify.toml`, `edgeone.json`, `deno.json` / `deno.jsonc`                    | Vercel, Netlify, EdgeOne Pages, Deno Deploy | matching file                            |
+| wrangler config without a `main` entry, or none of the above                                 | Cloudflare Pages                            | `functions/auth.js`                      |
 
-The same detection selects the deployment hint printed after `astro build`; set the `platform` option to pin it. Platform-exclusive config files (`vercel.json`, `netlify.toml`, `edgeone.json`, `deno.json`) take precedence over the Astro adapter.
+Deployed code outranks config files. A site pushed to both Cloudflare Pages and EdgeOne Pages keeps its `functions/` directory, so it is detected as Cloudflare Pages and EdgeOne Pages is reported as a secondary target: `Detected platform: Cloudflare Pages (functions/ directory found; dual deployment: edgeone.json (EdgeOne Pages) too, Cloudflare Pages is primary)`. `init` writes the auth file for the primary platform only; run it again with `--platform <name>` to add the second platform.
+
+The same detection selects the deployment hint printed after `astro build`; set the `platform` option to pin it.
 
 #### EdgeOne Pages
 

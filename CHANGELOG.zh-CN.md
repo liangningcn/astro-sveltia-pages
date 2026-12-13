@@ -8,6 +8,31 @@ English documentation: [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
+## 0.6.6
+
+0.6.5 只打了 git tag，未发布到 npm，因此本版本包含 0.6.5 的全部内容以及下面的修复。
+
+### 修复
+
+- **平台判定改为已部署的代码优先于配置文件。** 同时推送到 Cloudflare Pages 与 EdgeOne Pages 的站点会同时保留 `functions/` 目录和 `edgeone.json`。此前的版本先匹配到 `edgeone.json`，判定为 EdgeOne Pages，导致 `init` 提示生成错误的认证文件。现在各类信号按由强到弱排序：
+    1. wrangler 配置含 `pages_build_output_dir`，或 `@astrojs/cloudflare` 适配器旁边存在非空的 `functions/` 目录：Cloudflare Pages。
+    2. 其他 Astro 适配器；其次是仅使用 `@astrojs/cloudflare` 适配器或 wrangler 配置含 `main` 入口：适配器对应的平台，Cloudflare 对应 Cloudflare Workers。
+    3. 非空的 `functions/`（Cloudflare Pages）或 `edge-functions/`（EdgeOne Pages）目录。两者都存在时判为 Cloudflare Pages。
+    4. `vercel.json`、`netlify.toml`、`edgeone.json`、`deno.json`、`deno.jsonc`。
+    5. 不含 `main` 的 wrangler 配置，最后默认为 Cloudflare Pages。
+
+- **标注双推送。** 项目中存在多个平台的信号时，`init` 会列出次要平台和主平台，例如 `Detected platform: Cloudflare Pages (functions/ directory found; dual deployment: edgeone.json (EdgeOne Pages) too, Cloudflare Pages is primary)`。认证文件仍只为主平台生成；再加 `--platform <名称>` 运行一次 `init` 即可补充其他平台。
+
+- **使用 `@astrojs/cloudflare` 适配器的 Cloudflare Pages 项目**，只要存在 `functions/` 目录就判定为 Pages。0.6.5 中“构建提示指向 Workers 端点”的说明现在只适用于没有 `functions/` 目录的项目。
+
+### 迁移
+
+- 单平台部署的项目无需任何操作。
+- 同时部署到 Cloudflare Pages 与 EdgeOne Pages 的站点：不带参数的 `init` 生成 `functions/auth.js`。EdgeOne 部署需要单独一份时，执行 `pnpm exec astro-sveltia-pages init --platform edgeone` 添加 `edge-functions/auth.js`。
+- 建议重跑一次 `init:i18n`，使 i18n 模板版本戳与 `0.6.6` 一致。
+
+---
+
 ## 0.6.5
 
 ### 新增

@@ -80,6 +80,8 @@ describe("detectPlatform", () => {
         expect(result.platform).toBe("workers");
         expect(result.reason).toContain("@astrojs/cloudflare");
         expect(result.reason).toContain("wrangler.jsonc");
+        // The same wrangler file is not a second (Pages) deployment.
+        expect(result.alsoDeploysTo).toEqual([]);
     });
 
     it("detects Cloudflare Pages when wrangler declares pages_build_output_dir", () => {
@@ -164,6 +166,73 @@ describe("detectPlatform", () => {
         });
 
         expect(detectPlatform(dir).platform).toBe("cloudflare");
+        expect(detectPlatform(dir).alsoDeploysTo).toEqual([]);
+    });
+
+    it("keeps Cloudflare Pages when the Cloudflare adapter sits next to functions/", () => {
+        const result = detectPlatform(
+            makeProject({
+                "astro.config.mjs": ASTRO_CLOUDFLARE_SSR,
+                "functions/auth.js": "",
+            }),
+        );
+
+        expect(result.platform).toBe("cloudflare");
+        expect(result.reason).toContain("functions/ directory");
+    });
+
+    it("treats a site pushed to Cloudflare Pages and EdgeOne Pages as Pages-first", () => {
+        const result = detectPlatform(
+            makeProject({
+                "astro.config.mjs": ASTRO_STATIC,
+                "functions/_middleware.js": "",
+                "functions/auth.js": "",
+                "edgeone.json": "{}",
+            }),
+        );
+
+        expect(result.platform).toBe("cloudflare");
+        expect(result.alsoDeploysTo).toEqual(["edgeone"]);
+        expect(result.reason).toContain("functions/ directory found");
+        expect(result.reason).toContain("edgeone.json (EdgeOne Pages)");
+        expect(result.reason).toContain("Cloudflare Pages is primary");
+    });
+
+    it("still detects EdgeOne Pages when edgeone.json is the only signal", () => {
+        const result = detectPlatform(makeProject({ "edgeone.json": "{}" }));
+
+        expect(result.platform).toBe("edgeone");
+        expect(result.alsoDeploysTo).toEqual([]);
+    });
+
+    it("ignores an empty functions/ directory", () => {
+        const dir = makeProject({ "edgeone.json": "{}", "functions/.keep": "" });
+
+        rmSync(join(dir, "functions", ".keep"));
+
+        expect(detectPlatform(dir).platform).toBe("edgeone");
+    });
+
+    it("lets the Astro adapter outrank a leftover functions/ directory", () => {
+        const dir = makeProject({
+            "astro.config.mjs": `import vercel from '@astrojs/vercel/serverless';`,
+            "functions/auth.js": "",
+        });
+
+        expect(detectPlatform(dir).platform).toBe("vercel");
+    });
+
+    it("lists every secondary platform once", () => {
+        const result = detectPlatform(
+            makeProject({
+                "functions/auth.js": "",
+                "edge-functions/auth.js": "",
+                "vercel.json": "{}",
+            }),
+        );
+
+        expect(result.platform).toBe("cloudflare");
+        expect(result.alsoDeploysTo).toEqual(["edgeone", "vercel"]);
     });
 });
 
@@ -238,6 +307,29 @@ describe("init — platform auto-detection", () => {
 
             expect(logs.join("\n")).not.toContain("Detected platform");
             expect(existsSync(join(cwd, "functions", "auth.js"))).toBe(true);
+        } finally {
+            spy.mockRestore();
+        }
+    });
+
+    it("generates functions/auth.js for a site pushed to Cloudflare Pages and EdgeOne", () => {
+        const cwd = makeProject({
+            "functions/_middleware.js": "",
+            "edgeone.json": "{}",
+        });
+        const logs: string[] = [];
+        const spy = vi
+            .spyOn(console, "log")
+            .mockImplementation((...args: unknown[]) => {
+                logs.push(args.join(" "));
+            });
+
+        try {
+            runInit([], cwd);
+
+            expect(existsSync(join(cwd, "functions", "auth.js"))).toBe(true);
+            expect(existsSync(join(cwd, "edge-functions", "auth.js"))).toBe(false);
+            expect(logs.join("\n")).toContain("Cloudflare Pages is primary");
         } finally {
             spy.mockRestore();
         }
