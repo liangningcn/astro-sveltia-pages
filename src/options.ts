@@ -66,9 +66,11 @@ export type SveltiaPagesOptions = {
      */
     extraConfig?: Record<string, unknown>;
     /**
-     * Deployment platform of the GitHub OAuth proxy: `cloudflare` (default),
-     * `edgeone`, `vercel`, `netlify` or `deno`. It selects the function
-     * template and the dashboard the environment variables are configured in.
+     * Deployment platform of the GitHub OAuth proxy: `cloudflare` (Cloudflare
+     * Pages), `workers` (Cloudflare Workers), `edgeone`, `vercel`, `netlify`
+     * or `deno`. Only affects the deployment hint printed at the end of the
+     * build; the artifact itself is created by `astro-sveltia-pages init`,
+     * which detects the platform when `--platform` is omitted.
      */
     platform?: PlatformName;
     /**
@@ -299,6 +301,7 @@ export function validateOptions(options: SveltiaPagesOptions): void {
 
     const ALLOWED_PLATFORMS: ReadonlySet<string> = new Set([
         "cloudflare",
+        "workers",
         "edgeone",
         "vercel",
         "netlify",
@@ -307,7 +310,8 @@ export function validateOptions(options: SveltiaPagesOptions): void {
 
     if (options.platform !== undefined && !ALLOWED_PLATFORMS.has(options.platform)) {
         fail(
-            `"platform" must be one of cloudflare, edgeone, vercel, netlify, deno ` +
+            `"platform" must be one of cloudflare, workers, edgeone, vercel, netlify, ` +
+                `deno ` +
                 `(got ${JSON.stringify(options.platform)}).`,
         );
     }

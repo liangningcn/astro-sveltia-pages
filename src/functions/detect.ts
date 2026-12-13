@@ -108,6 +108,7 @@ export function resolveAdapter(selector: PlatformAdapter | "auto"): PlatformAdap
 export function adapterFor(platform: AdapterName): PlatformAdapter {
     switch (platform) {
         case "cloudflare":
+        case "workers":
             return cloudflareAdapter;
         case "edgeone":
             return edgeoneAdapter;

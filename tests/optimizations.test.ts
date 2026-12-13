@@ -80,6 +80,7 @@ describe("buildIndexHtml escaping", () => {
         ["edgeone", "EdgeOne Pages", "edge-functions/auth.js"],
         ["deno", "Deno Deploy", "serve.js"],
         ["cloudflare", "Cloudflare Pages", "functions/auth.js"],
+        ["workers", "Cloudflare Workers", "src/pages/auth.ts"],
     ] as const)(
         "reports the correct %s platform in the build log",
         async (platform, label, path) => {

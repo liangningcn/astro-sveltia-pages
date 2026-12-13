@@ -6,7 +6,7 @@ Sveltia CMS 与 Astro 深度集成，**无需手写任何 CMS 配置**。专为 
 
 - **一个配置对象 → 一套 CMS 后台。** 只需一次 `sveltia({ ... })` 调用，即可在构建产物中生成 `/admin/index.html` 与 `/admin/config.yml`。
 - **外部媒体库。** 自动配置 Sveltia 的 Cloudflare R2 外部媒体库，密钥在 CMS 界面中输入（绝不写入磁盘）。
-- **生产级 OAuth。** 直接提供真实部署所用的 GitHub OAuth 边缘函数，支持 Cloudflare Pages（`functions/auth.js`）、EdgeOne Pages（`edge-functions/auth.js`）、Vercel（`api/auth.js`）、Netlify（`netlify/edge-functions/auth.js`）与 Deno Deploy（`serve.js`），并附带一键 `init` 命令完成接入。
+- **生产级 OAuth。** 直接提供真实部署所用的 GitHub OAuth 边缘函数，支持 Cloudflare Pages（`functions/auth.js`）、EdgeOne Pages（`edge-functions/auth.js`）、Cloudflare Workers（Astro 项目为 `src/pages/auth.ts`，纯 Worker 为 `workers-auth.js`）、Vercel（`api/auth.js`）、Netlify（`netlify/edge-functions/auth.js`）与 Deno Deploy（`serve.js`），并附带可自动判定平台的 `init` 命令完成接入。
 - **带类型的 Content Loader。** `astro-sveltia-pages/loader` 读取生成的配置，自动生成 Zod schema 加载内容。
 
 ## 目录
@@ -110,34 +110,34 @@ astro build
 
 ### 配置项参考
 
-| 配置项              | 类型                                                           | 默认值                 | 说明                                                                                                      |
-| ------------------- | -------------------------------------------------------------- | ---------------------- | --------------------------------------------------------------------------------------------------------- |
-| `repo`              | `string`                                                       | —                      | GitHub 仓库，格式 `owner/name`。必填。                                                                    |
-| `branch`            | `string`                                                       | `"main"`               | CMS 提交更改的分支。                                                                                      |
-| `siteUrl`           | `string`                                                       | Astro `site`           | 用作 CMS `base_url` 的源站地址。两者都未设置时构建会失败。                                                |
-| `collections`       | `SveltiaCollection[]`                                          | —                      | 1:1 映射到 CMS 配置。必填。                                                                               |
-| `r2`                | `object`                                                       | —                      | Cloudflare R2 外部媒体库（见[媒体存储](#cloudflare-r2-媒体存储)）。                                       |
-| `mediaFolder`       | `string`                                                       | `"public/images"`      | CMS `media_folder`。                                                                                      |
-| `publicFolder`      | `string`                                                       | `"/images"`            | CMS `public_folder`。                                                                                     |
-| `appTitle`          | `string`                                                       | `"Sveltia CMS"`        | 浏览器标签 / 登录页标题。                                                                                 |
-| `logo`              | `{ src, ... }`                                                 | —                      | CMS 徽标，转发为 `logo`。                                                                                 |
-| `backendName`       | `string`                                                       | `"github"`             | Git 后端名称。                                                                                            |
-| `sveltiaVersion`    | `string`                                                       | `"0.270.0"`            | 从 unpkg 加载的 Sveltia 版本，**已锁定**以保证可复现（此前为 `"latest"`）。仅在有意升级时覆盖。           |
-| `extraConfig`       | `object`                                                       | —                      | 逃生通道，浅合并进生成的配置。与生成值冲突的键会覆盖生成值，并对每个冲突键输出一条警告。                  |
-| `platform`          | `"cloudflare" \| "edgeone" \| "vercel" \| "netlify" \| "deno"` | `"cloudflare"`         | OAuth 代理的部署平台。决定函数模板以及配置环境变量的后台。                                                |
-| `singletons`        | `unknown[]`                                                    | —                      | 单文件配置，转发为 `singletons`。                                                                         |
-| `assetCollections`  | `unknown[]`                                                    | —                      | 资产集合，转发为 `asset_collections`。                                                                    |
-| `i18n`              | `object`                                                       | —                      | 全局 i18n 选项，转发为 `i18n`。                                                                           |
-| `readonly`          | `boolean`                                                      | `false`                | 将整个 CMS 设为只读，转发为 `readonly`。                                                                  |
-| `showPreviewLinks`  | `boolean`                                                      | —（Sveltia：`true`）   | 是否显示线上 / 预览环境链接；**仅在设置时**转发为 `show_preview_links`。                                  |
-| `displayUrl`        | `string`                                                       | —                      | UI 中跳转的地址，转发为 `display_url`。                                                                   |
-| `logoutRedirectUrl` | `string`                                                       | —                      | 登出后跳转地址，转发为 `logout_redirect_url`。                                                            |
-| `editor`            | `object`                                                       | —                      | 编辑器视图选项，转发为 `editor`。                                                                         |
-| `publishMode`       | `string \| object`                                             | —（Sveltia：`simple`） | 发布模式，**仅在设置时**转发为 `publish_mode`。                                                           |
-| `fieldDefaults`     | `object`                                                       | —                      | 字段默认选项，转发为 `field_defaults`。                                                                   |
-| `output`            | `object`                                                       | —                      | 数据输出选项，转发为 `output`。                                                                           |
-| `slug`              | `object`                                                       | —                      | 条目与资产的 slug 选项，转发为 `slug`。Sveltia 已废弃集合级 `slug_length`，请改用 `slug: { maxlength }`。 |
-| `logoUrl`           | `string`                                                       | —                      | 入口页 / favicon 徽标地址，转发为 `logo: { src }`（Sveltia 已废弃 `logo_url` 键；本选项名保持不变）。     |
+| 配置项              | 类型                                                                        | 默认值                 | 说明                                                                                                                                                                       |
+| ------------------- | --------------------------------------------------------------------------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `repo`              | `string`                                                                    | —                      | GitHub 仓库，格式 `owner/name`。必填。                                                                                                                                     |
+| `branch`            | `string`                                                                    | `"main"`               | CMS 提交更改的分支。                                                                                                                                                       |
+| `siteUrl`           | `string`                                                                    | Astro `site`           | 用作 CMS `base_url` 的源站地址。两者都未设置时构建会失败。                                                                                                                 |
+| `collections`       | `SveltiaCollection[]`                                                       | —                      | 1:1 映射到 CMS 配置。必填。                                                                                                                                                |
+| `r2`                | `object`                                                                    | —                      | Cloudflare R2 外部媒体库（见[媒体存储](#cloudflare-r2-媒体存储)）。                                                                                                        |
+| `mediaFolder`       | `string`                                                                    | `"public/images"`      | CMS `media_folder`。                                                                                                                                                       |
+| `publicFolder`      | `string`                                                                    | `"/images"`            | CMS `public_folder`。                                                                                                                                                      |
+| `appTitle`          | `string`                                                                    | `"Sveltia CMS"`        | 浏览器标签 / 登录页标题。                                                                                                                                                  |
+| `logo`              | `{ src, ... }`                                                              | —                      | CMS 徽标，转发为 `logo`。                                                                                                                                                  |
+| `backendName`       | `string`                                                                    | `"github"`             | Git 后端名称。                                                                                                                                                             |
+| `sveltiaVersion`    | `string`                                                                    | `"0.270.0"`            | 从 unpkg 加载的 Sveltia 版本，**已锁定**以保证可复现（此前为 `"latest"`）。仅在有意升级时覆盖。                                                                            |
+| `extraConfig`       | `object`                                                                    | —                      | 逃生通道，浅合并进生成的配置。与生成值冲突的键会覆盖生成值，并对每个冲突键输出一条警告。                                                                                   |
+| `platform`          | `"cloudflare" \| "workers" \| "edgeone" \| "vercel" \| "netlify" \| "deno"` | 自动判定               | OAuth 代理的部署平台。仅影响 `astro build` 结束时输出的部署提示；产物由 `astro-sveltia-pages init` 生成，省略 `--platform` 时自动判定（见[平台自动判定](#平台自动判定)）。 |
+| `singletons`        | `unknown[]`                                                                 | —                      | 单文件配置，转发为 `singletons`。                                                                                                                                          |
+| `assetCollections`  | `unknown[]`                                                                 | —                      | 资产集合，转发为 `asset_collections`。                                                                                                                                     |
+| `i18n`              | `object`                                                                    | —                      | 全局 i18n 选项，转发为 `i18n`。                                                                                                                                            |
+| `readonly`          | `boolean`                                                                   | `false`                | 将整个 CMS 设为只读，转发为 `readonly`。                                                                                                                                   |
+| `showPreviewLinks`  | `boolean`                                                                   | —（Sveltia：`true`）   | 是否显示线上 / 预览环境链接；**仅在设置时**转发为 `show_preview_links`。                                                                                                   |
+| `displayUrl`        | `string`                                                                    | —                      | UI 中跳转的地址，转发为 `display_url`。                                                                                                                                    |
+| `logoutRedirectUrl` | `string`                                                                    | —                      | 登出后跳转地址，转发为 `logout_redirect_url`。                                                                                                                             |
+| `editor`            | `object`                                                                    | —                      | 编辑器视图选项，转发为 `editor`。                                                                                                                                          |
+| `publishMode`       | `string \| object`                                                          | —（Sveltia：`simple`） | 发布模式，**仅在设置时**转发为 `publish_mode`。                                                                                                                            |
+| `fieldDefaults`     | `object`                                                                    | —                      | 字段默认选项，转发为 `field_defaults`。                                                                                                                                    |
+| `output`            | `object`                                                                    | —                      | 数据输出选项，转发为 `output`。                                                                                                                                            |
+| `slug`              | `object`                                                                    | —                      | 条目与资产的 slug 选项，转发为 `slug`。Sveltia 已废弃集合级 `slug_length`，请改用 `slug: { maxlength }`。                                                                  |
+| `logoUrl`           | `string`                                                                    | —                      | 入口页 / favicon 徽标地址，转发为 `logo: { src }`（Sveltia 已废弃 `logo_url` 键；本选项名保持不变）。                                                                      |
 
 `collections` 条目必须包含 `name`、`folder` 和 `fields`；其余所有 Sveltia 集合选项（`create`、集合级 `slug`、`i18n`、`media_folder` 等）原样透传。
 
@@ -152,7 +152,7 @@ astro build
 
 ### 身份认证（GitHub OAuth）
 
-本包不自行托管 OAuth 端点，而是直接提供真实部署所用的边缘函数。OAuth 逻辑（state 签名、令牌交换、`postMessage` 回传）与平台无关，只有运行时访问器不同，因此同一套实现可在 Cloudflare Pages、EdgeOne Pages、Vercel、Netlify 与 Deno Deploy 上运行。`init` 命令会根据 `--platform` 参数（默认 `cloudflare`）复制对应平台的模板；Cloudflare 与 EdgeOne 共用同一份按请求自动判定平台的 bundle。
+本包不自行托管 OAuth 端点，而是直接提供真实部署所用的边缘函数。OAuth 逻辑（state 签名、令牌交换、`postMessage` 回传）与平台无关，只有运行时访问器不同，因此同一套实现可在 Cloudflare Pages、Cloudflare Workers、EdgeOne Pages、Vercel、Netlify 与 Deno Deploy 上运行。`init` 命令会复制对应部署平台的模板：可传入 `--platform`，也可省略该参数让 `init` 根据项目自动判定（见[平台自动判定](#平台自动判定)）。Cloudflare Pages、Cloudflare Workers 与 EdgeOne 共用同一个运行时适配器。
 
 > **安全说明：** 自 0.3.0 起，GitHub 令牌**仅**回传至配置的 `CMS_ORIGIN`（`https`，本地开发可为 `http://localhost`）—— 绝不会回传至 `"*"`。打开认证弹窗的攻击页面无法接收该令牌。接收方 CMS 仍须校验 `event.origin === CMS_ORIGIN`。`CMS_ORIGIN` 为**必填**项；缺失或无效时认证端点返回 `500`。
 
@@ -182,6 +182,68 @@ astro build
 
 4. 重新部署。CMS 登录按钮现在使用 GitHub OAuth；Sveltia 通过 `authorization:github:success:` 的 postMessage（以及 `#access_token=` 回退）接收令牌。生成的配置使用 `base_url: {siteUrl}` 和 `auth_endpoint: auth`，即由 `functions/auth.js` 提供的路由。
 
+#### Cloudflare Workers
+
+Cloudflare Workers 在已经托管站点的 Worker 内运行 OAuth 代理，不存在 `functions/` 目录。`init` 会根据项目类型选择产物：
+
+| 项目                                                             | `init` 写入的文件               | `/auth` 的提供方式                                      |
+| ---------------------------------------------------------------- | ------------------------------- | ------------------------------------------------------- |
+| 使用 `@astrojs/cloudflare` 适配器的 Astro 项目（SSR 或静态输出） | `src/pages/auth.ts`             | SSR Worker 内的 Astro 服务端端点（`prerender = false`） |
+| 纯 Worker（wrangler 配置含 `main`，非 Astro 项目）               | `workers-auth.js`（项目根目录） | 带 `default { fetch }` 处理器的模块 Worker              |
+
+1. 在项目根目录执行 init 命令。平台会根据 Astro 适配器与 wrangler 配置自动判定：
+
+    ```bash
+    pnpm exec astro-sveltia-pages init --site-url https://example.com
+    ```
+
+    同样的五个变量会追加到 `.env.example`，注释中会标明在 Workers 后台配置。
+
+2. 在 <https://github.com/settings/developers> 创建 GitHub OAuth App，授权回调地址为 `{siteUrl}/auth`。
+
+3. 在 **Cloudflare 后台**（Workers & Pages → 你的 Worker → Settings → Variables & Secrets）配置环境变量，或使用 `wrangler secret put <NAME>`：
+
+    - `GITHUB_CLIENT_ID`、`GITHUB_CLIENT_SECRET`、`ENVIRONMENT=production`、`SITE_URL`、`CMS_ORIGIN`（含义见 Cloudflare Pages 小节）。
+
+    密钥只能放在后台或通过 `wrangler secret put` 设置，绝不要写进 `wrangler.jsonc`。
+
+4. 仅纯 Worker 需要：在 Worker 的 `fetch` 处理器中转发 `/auth`，或把 `workers-auth.js` 作为独立 Worker 部署并绑定路由 `example.com/auth`：
+
+    ```js
+    import auth from "./workers-auth.js";
+
+    export default {
+        async fetch(request, env, ctx) {
+            if (new URL(request.url).pathname === "/auth") {
+                return auth.fetch(request, env, ctx);
+            }
+            // ...Worker 的其余逻辑
+        },
+    };
+    ```
+
+5. 重新部署（推送生产分支会触发 Workers Builds，或手动执行 `wrangler deploy`）。CMS 登录按钮即使用 GitHub OAuth，与 Cloudflare Pages 上的行为一致。
+
+生成的 `src/pages/auth.ts` 通过 `import { env } from "cloudflare:workers"` 读取绑定，这也是 Cloudflare 适配器暴露绑定的方式。`astro check` 需要 Worker 类型声明才能检查该导入：执行 `wrangler types`，或安装 `@cloudflare/workers-types`。
+
+#### 平台自动判定
+
+省略 `--platform` 时，`init` 会只读地检查项目，并打印判定依据，例如 `Detected platform: Cloudflare Workers (Astro adapter @astrojs/cloudflare + wrangler.jsonc)`。传入 `--platform` 可覆盖判定结果。`init` 绝不会覆盖已存在的认证文件。
+
+| 项目中的信号                                                      | 判定平台                 | 生成文件                         |
+| ----------------------------------------------------------------- | ------------------------ | -------------------------------- |
+| Astro 适配器 `@astrojs/cloudflare`，且无 `pages_build_output_dir` | Cloudflare Workers       | `src/pages/auth.ts`              |
+| wrangler 配置含 `main` 入口，且不是 Astro 项目                    | Cloudflare Workers       | `workers-auth.js`                |
+| wrangler 配置含 `pages_build_output_dir`                          | Cloudflare Pages         | `functions/auth.js`              |
+| 存在 `functions/` 目录                                            | Cloudflare Pages         | `functions/auth.js`              |
+| `@astrojs/vercel` 适配器或 `vercel.json`                          | Vercel                   | `api/auth.js`                    |
+| `@astrojs/netlify` 适配器或 `netlify.toml`                        | Netlify                  | `netlify/edge-functions/auth.js` |
+| `@edgeone/astro` 适配器或 `edgeone.json`                          | EdgeOne Pages            | `edge-functions/auth.js`         |
+| `@astrojs/deno` 适配器或 `deno.json` / `deno.jsonc`               | Deno Deploy              | `serve.js`                       |
+| 以上均无                                                          | Cloudflare Pages（默认） | `functions/auth.js`              |
+
+`astro build` 结束时输出的部署提示也使用同一套判定；可在配置中设置 `platform` 固定平台。平台专属的配置文件（`vercel.json`、`netlify.toml`、`edgeone.json`、`deno.json`）优先于 Astro 适配器。
+
 #### EdgeOne Pages
 
 EdgeOne Pages 的部署流程相同，只有两处差异：函数位于 `edge-functions/`，环境变量在 EdgeOne 后台配置。
@@ -192,7 +254,7 @@ EdgeOne Pages 的部署流程相同，只有两处差异：函数位于 `edge-fu
     pnpm exec astro-sveltia-pages init --platform edgeone --site-url https://example.com
     ```
 
-    该命令将 EdgeOne 模板复制到 `edge-functions/auth.js`，并向 `.env.example` 写入同样的五个变量。默认平台为 `cloudflare`，因此 `--platform cloudflare`（或不带参数）保持原有行为。
+    该命令将 EdgeOne 模板复制到 `edge-functions/auth.js`，并向 `.env.example` 写入同样的五个变量。不带参数时平台由项目自动判定（见[平台自动判定](#平台自动判定)）；`--platform cloudflare` 强制使用 Cloudflare Pages 的布局。
 
 2. 在 <https://github.com/settings/developers> 创建 GitHub OAuth App，授权回调地址填 **EdgeOne 域名**：`https://{your-edgeone-domain}/auth`。
 
@@ -368,6 +430,20 @@ export { onRequest };
 import { onRequest } from "astro-sveltia-pages/functions/edgeone";
 
 export { onRequest };
+```
+
+```js
+// 你的 Worker 入口（Cloudflare Workers）
+import auth from "astro-sveltia-pages/functions/workers";
+
+export default {
+    async fetch(request, env, ctx) {
+        if (new URL(request.url).pathname === "/auth") {
+            return auth.fetch(request, env, ctx);
+        }
+        // ...Worker 的其余逻辑
+    },
+};
 ```
 
 `astro-sveltia-pages/functions`（稳定 API）导出 `createAuthHandler()`、`signState()`、`verifyState()` 以及 `PlatformAdapter` 类型。传入 `platform: "cloudflare" | "edgeone" | "vercel" | "netlify" | "deno" | "auto"` 可固定或按请求自动检测平台。
@@ -559,8 +635,52 @@ sveltia({
 export const collections = {
     blog_en: defineCollection({ loader: sveltiaLoader("blog", { locale: "en" }) }),
     blog_zh: defineCollection({ loader: sveltiaLoader("blog", { locale: "zh" }) }),
-};
+});
 ```
+
+#### 标准结构
+
+用本包搭建的每个多语言站点，生成的 `config.yml` 都遵循同一套布局。把你的项目与参考站点对比时，可以把它当作核对清单：
+
+| 项目        | 生成的 `config.yml`                                                                          | 设置位置                      |
+| ----------- | -------------------------------------------------------------------------------------------- | ----------------------------- |
+| 集合        | 每种内容类型一个 folder 集合，例如 `folder: src/content/products`                            | `collections`                 |
+| 全局 i18n   | `i18n.structure: multiple_folders`、`i18n.locales: [en, …]`、`i18n.default_locale: en`       | `i18n`                        |
+| 语言切换    | Sveltia 的语言切换器；每种语言 —— **包括默认语言** —— 都保存到 `{folder}/{locale}/{slug}.md` | Sveltia（运行时）             |
+| 字段级 i18n | `i18n: duplicate` 把共享字段复制到每种语言；`i18n: true` 标记可翻译字段                      | 字段定义                      |
+| 保存行为    | 集合 `i18n.save_all_locales: false`：保存时只写入正在编辑的语言                              | 集合的 `i18n`                 |
+| 媒体        | 全局与集合级的 `media_folder` / `public_folder`                                              | `mediaFolder`、`publicFolder` |
+
+生成该结构的配置写法：
+
+```js
+sveltia({
+    repo: "owner/site",
+    mediaFolder: "public/images",
+    publicFolder: "/images",
+    i18n: {
+        structure: "multiple_folders",
+        locales: ["en", "es", "ar"],
+        default_locale: "en",
+    },
+    collections: [
+        {
+            name: "products",
+            folder: "src/content/products", // en/、es/、ar/ 下是同名的 slug
+            media_folder: "../../public/images/products",
+            public_folder: "/images/products",
+            i18n: { save_all_locales: false },
+            fields: [
+                { name: "title", widget: "string", i18n: true }, // 需要翻译
+                { name: "slug", widget: "string", i18n: "duplicate" }, // 各语言共享
+                { name: "body", widget: "markdown", i18n: true },
+            ],
+        },
+    ],
+});
+```
+
+每次构建都会输出生成的布局：`CMS structure: collections: products (src/content/products, save_all_locales: false); i18n: multiple_folders [en, es, ar], default_locale: en; media: public/images -> /images`，无需打开 `config.yml` 即可核对结构。
 
 **注意：**
 

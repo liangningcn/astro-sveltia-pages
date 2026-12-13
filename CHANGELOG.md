@@ -10,6 +10,64 @@ section below.
 
 ---
 
+## 0.6.5
+
+### Added
+
+- **Cloudflare Workers support.** Sites deployed as a Worker (Astro SSR with
+  `@astrojs/cloudflare`, or a plain module Worker) can now run the GitHub OAuth
+  proxy without a `functions/` directory:
+    - Astro projects get a server endpoint, `src/pages/auth.ts`
+      (`prerender = false`), that reads the Worker bindings through
+      `import { env } from "cloudflare:workers"` and forwards `/auth` to the
+      package's Cloudflare handler. `GET`, `POST` and `OPTIONS` are exported.
+    - Plain Workers get `workers-auth.js`, a self-contained module Worker with a
+      `default { fetch(request, env, ctx) }` handler to call from (or deploy as)
+      your own Worker.
+    - `astro-sveltia-pages/functions/workers` exports the same module handler
+      for projects that import the package instead of copying the template.
+- **`init` detects the deployment platform.** When `--platform` is omitted,
+  `init` inspects the project read-only and prints the evidence it used:
+  the `@astrojs/cloudflare` adapter or a wrangler `main` entry means Workers,
+  a wrangler `pages_build_output_dir` or a `functions/` directory means
+  Cloudflare Pages, and `vercel.json`, `netlify.toml`, `edgeone.json`,
+  `deno.json` and the matching Astro adapters select the other platforms.
+  An explicit `--platform` always wins. The detection table is documented in
+  both READMEs.
+- **The build-time deployment hint follows the Astro adapter.** Without an
+  explicit `platform` option, the hint printed after `astro build` names the
+  artifact `init` would create for the detected platform.
+- **The build log states the generated CMS structure.** A new
+  `CMS structure: …` line lists every collection (folder and
+  `save_all_locales`), the i18n structure, locales and default locale, and the
+  media folders, so the layout can be verified without opening `config.yml`.
+  Both READMEs document this layout as the reference structure for
+  multi-language sites.
+- **`workers` platform value.** Accepted by the `platform` option and by
+  `init --platform`.
+
+### Fixed
+
+- **CORS preflight responses are no longer cacheable.** The `204` answer to
+  `OPTIONS` requests now carries `Cache-Control: no-store` like every other
+  OAuth response, as the 0.6.4 notes already described.
+
+### Migration
+
+- **Astro on Cloudflare Workers:** run `pnpm exec astro-sveltia-pages init`
+  (no flag needed). It creates `src/pages/auth.ts`; an existing auth file is
+  never overwritten, so a hand-written endpoint can stay in place. The
+  endpoint imports `cloudflare:workers`, so `astro check` needs the Worker
+  types (`wrangler types` or `@cloudflare/workers-types`).
+- **Cloudflare Pages with the `@astrojs/cloudflare` adapter:** the build hint
+  now points at the Workers endpoint. Keep your `functions/auth.js` and pass
+  `platform: "cloudflare"` (or `init --platform cloudflare`) to get the Pages
+  hint back.
+- Re-running `init:i18n` is recommended after upgrading so the i18n template
+  stamp matches `0.6.5`.
+
+---
+
 ## 0.6.4
 
 ### Fixed

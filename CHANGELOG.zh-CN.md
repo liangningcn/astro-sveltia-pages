@@ -8,6 +8,31 @@ English documentation: [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
+## 0.6.5
+
+### 新增
+
+- **支持 Cloudflare Workers。** 以 Worker 形式部署的站点（Astro SSR + `@astrojs/cloudflare`，或纯模块 Worker）现在无需 `functions/` 目录即可运行 GitHub OAuth 代理：
+    - Astro 项目生成服务端端点 `src/pages/auth.ts`（`prerender = false`），通过 `import { env } from "cloudflare:workers"` 读取 Worker 绑定，并把 `/auth` 转发给本包的 Cloudflare 处理器。导出 `GET`、`POST` 与 `OPTIONS`。
+    - 纯 Worker 生成 `workers-auth.js`，一个自包含的模块 Worker，带 `default { fetch(request, env, ctx) }` 处理器，可在你自己的 Worker 中调用，或直接部署。
+    - `astro-sveltia-pages/functions/workers` 导出同一个模块处理器，供直接从包中导入的项目使用。
+- **`init` 自动判定部署平台。** 省略 `--platform` 时，`init` 会只读地检查项目并打印判定依据：`@astrojs/cloudflare` 适配器或 wrangler 的 `main` 入口判定为 Workers；wrangler 的 `pages_build_output_dir` 或 `functions/` 目录判定为 Cloudflare Pages；`vercel.json`、`netlify.toml`、`edgeone.json`、`deno.json` 以及对应的 Astro 适配器选择其余平台。显式 `--platform` 始终优先。两份 README 均收录了判定表。
+- **构建期部署提示跟随 Astro 适配器。** 未显式设置 `platform` 时，`astro build` 结束时输出的提示会指向为判定平台实际生成的文件。
+- **构建日志输出生成的 CMS 结构。** 新增一行 `CMS structure: …`，列出每个集合（folder 与 `save_all_locales`）、i18n 结构、语言列表与默认语言，以及媒体目录，无需打开 `config.yml` 即可核对布局。两份 README 将该布局记录为多语言站点的标准结构。
+- **新增 `workers` 平台值。** `platform` 配置项与 `init --platform` 均可使用。
+
+### 修复
+
+- **CORS 预检响应不再可缓存。** 对 `OPTIONS` 请求返回的 `204` 响应现在与其他 OAuth 响应一样带 `Cache-Control: no-store`，与 0.6.4 的说明保持一致。
+
+### 迁移
+
+- **Astro 部署在 Cloudflare Workers：** 执行 `pnpm exec astro-sveltia-pages init`（无需参数）。它会创建 `src/pages/auth.ts`；已存在的认证文件绝不会被覆盖，手写的端点可以保留。该端点导入 `cloudflare:workers`，因此 `astro check` 需要 Worker 类型声明（`wrangler types` 或 `@cloudflare/workers-types`）。
+- **Cloudflare Pages 上使用 `@astrojs/cloudflare` 适配器：** 构建提示现在指向 Workers 端点。保留你的 `functions/auth.js`，并传入 `platform: "cloudflare"`（或 `init --platform cloudflare`）即可恢复 Pages 提示。
+- 升级后建议重跑一次 `init:i18n` 使 i18n 模板版本戳与 `0.6.5` 一致。
+
+---
+
 ## 0.6.4
 
 ### 修复

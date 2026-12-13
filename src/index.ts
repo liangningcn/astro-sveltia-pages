@@ -10,6 +10,7 @@ import {
     buildCmsConfig,
 } from "./build-config.js";
 import { injectCollectionTypes, writeConfigToDisk } from "./codegen.js";
+import { detectPlatform } from "./detect-platform.js";
 import type { PlatformName } from "./functions/adapter.js";
 import {
     I18N_UPGRADE_COMMAND,
@@ -67,6 +68,68 @@ function buildIndexHtml(appTitle: string, sveltiaVersion: string): string {
 `;
 }
 
+/** Renders an unknown config value as text; non-string values become "". */
+function text(value: unknown): string {
+    return typeof value === "string" ? value : "";
+}
+
+type CmsStructureOptions = {
+    structure?: unknown;
+    locales?: unknown;
+    default_locale?: unknown;
+};
+
+function asLocaleList(locales: unknown): string[] {
+    if (!Array.isArray(locales)) {
+        return [];
+    }
+
+    return locales
+        .map((entry) =>
+            typeof entry === "string"
+                ? entry
+                : text((entry as { locale?: unknown }).locale),
+        )
+        .filter(Boolean);
+}
+
+/**
+ * One-line summary of the generated CMS layout, logged on every build so the
+ * structure (collections, i18n layout, media folders) is explicit instead of
+ * something you have to open `config.yml` to find out.
+ */
+export function describeCmsStructure(config: Record<string, unknown>): string {
+    const collections = Array.isArray(config.collections)
+        ? (config.collections as Record<string, unknown>[])
+        : [];
+    const collectionList = collections
+        .map((collection) => {
+            const name = text(collection.name) || "(unnamed)";
+            const folder = text(collection.folder);
+            const i18n = collection.i18n as Record<string, unknown> | undefined;
+            const saveAll =
+                i18n && typeof i18n === "object" && "save_all_locales" in i18n
+                    ? `, save_all_locales: ${String(i18n.save_all_locales)}`
+                    : "";
+
+            return folder ? `${name} (${folder}${saveAll})` : name;
+        })
+        .join(", ");
+    const i18n = config.i18n as CmsStructureOptions | undefined;
+    const parts = [`collections: ${collectionList || "(none)"}`];
+
+    if (i18n && typeof i18n === "object") {
+        parts.push(
+            `i18n: ${text(i18n.structure) || "single_file"} [${asLocaleList(i18n.locales).join(", ")}]` +
+                `, default_locale: ${text(i18n.default_locale) || "(none)"}`,
+        );
+    }
+
+    parts.push(`media: ${text(config.media_folder)} -> ${text(config.public_folder)}`);
+
+    return parts.join("; ");
+}
+
 /** Human readable description of the deployment platform. */
 const PLATFORM_DESCRIPTORS: Record<
     PlatformName,
@@ -76,6 +139,11 @@ const PLATFORM_DESCRIPTORS: Record<
         label: "Cloudflare Pages",
         functionDir: "functions",
         fileName: "auth.js",
+    },
+    workers: {
+        label: "Cloudflare Workers",
+        functionDir: "src/pages",
+        fileName: "auth.ts",
     },
     edgeone: {
         label: "EdgeOne Pages",
@@ -190,7 +258,9 @@ export default function sveltiaPages(options: SveltiaPagesOptions): AstroIntegra
 
     const appTitle = options.appTitle ?? DEFAULT_APP_TITLE;
     const sveltiaVersion = options.sveltiaVersion ?? DEFAULT_SVELTIA_VERSION;
-    const platform = describePlatform(options.platform);
+    // Resolved from the explicit option here and refined in
+    // `astro:config:setup`, where the Astro adapter is known.
+    let platform = describePlatform(options.platform);
     // Captured during `astro:config:setup` (when Astro's `site` is available)
     // and reused in `astro:build:done`, which has no config access.
     let cmsConfig: Record<string, unknown> | undefined;
@@ -210,6 +280,27 @@ export default function sveltiaPages(options: SveltiaPagesOptions): AstroIntegra
                     config.site,
                 );
 
+                // Without an explicit `platform`, follow the Astro adapter and
+                // the project config (wrangler file, functions/, ...) so the
+                // build hint names the artifact `init` would actually create.
+                if (options.platform === undefined) {
+                    let rootPath: string | undefined;
+
+                    try {
+                        rootPath = config.root ? fileURLToPath(config.root) : undefined;
+                    } catch {
+                        // Virtual root: detection then relies on the adapter alone.
+                    }
+
+                    const adapterName = (config as { adapter?: { name?: string } })
+                        .adapter?.name;
+
+                    platform = describePlatform(
+                        detectPlatform(rootPath ?? process.cwd(), { adapterName })
+                            .platform,
+                    );
+                }
+
                 for (const key of conflicts) {
                     logger.warn(
                         `extraConfig key "${key}" overrides the generated value.`,
@@ -223,6 +314,7 @@ export default function sveltiaPages(options: SveltiaPagesOptions): AstroIntegra
                     `CMS config generated for ${options.collections.length} ` +
                         `collection(s); the admin UI will be written to /${ADMIN_DIR}/ at build time.`,
                 );
+                logger.info(`CMS structure: ${describeCmsStructure(generated)}`);
             },
 
             "astro:config:done": ({ injectTypes }) => {

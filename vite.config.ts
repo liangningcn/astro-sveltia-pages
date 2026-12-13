@@ -14,6 +14,7 @@ export default defineConfig({
             "functions/index": "./src/functions/index.ts",
             "functions/internal": "./src/functions/internal.ts",
             "functions/cloudflare": "./src/functions/entries/cloudflare.ts",
+            "functions/workers": "./src/functions/entries/workers.ts",
             "functions/edgeone": "./src/functions/entries/edgeone.ts",
         },
         copy: [{ from: "templates", to: "dist" }],

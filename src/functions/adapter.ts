@@ -1,10 +1,21 @@
 /**
  * Deployment platforms the OAuth proxy can run on.
  *
+ * `"workers"` (Cloudflare Workers) shares the `"cloudflare"` adapter: both
+ * runtimes expose bindings through `env` and the client IP through the
+ * `CF-Connecting-IP` header. They differ only in where the entry file is
+ * generated, which is handled by the CLI.
+ *
  * `"auto"` resolves the platform per request via {@link detectAdapter}; every
  * other value pins a specific implementation.
  */
-export type PlatformName = "cloudflare" | "edgeone" | "vercel" | "netlify" | "deno";
+export type PlatformName =
+    | "cloudflare"
+    | "workers"
+    | "edgeone"
+    | "vercel"
+    | "netlify"
+    | "deno";
 
 /** Adapter selector accepted by the public API. */
 export type AdapterName = PlatformName | "auto";
@@ -32,8 +43,8 @@ export type PlatformContext = {
  *
  * The OAuth logic never touches a platform API directly: it only reads
  * environment variables, the client IP and the request origin through this
- * interface, so one implementation serves Cloudflare Pages, EdgeOne Pages,
- * Vercel, Netlify and Deno Deploy.
+ * interface, so one implementation serves Cloudflare Pages, Cloudflare
+ * Workers, EdgeOne Pages, Vercel, Netlify and Deno Deploy.
  */
 export type PlatformAdapter = {
     /** Platform identifier, used in logs and error messages. */

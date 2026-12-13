@@ -2,11 +2,11 @@
 
 English | [中文文档](README.zh-CN.md)
 
-Sveltia CMS, wired into Astro with **zero hand-written CMS config**. Built for Cloudflare Pages, EdgeOne Pages, Vercel, Netlify and Deno Deploy.
+Sveltia CMS, wired into Astro with **zero hand-written CMS config**. Built for Cloudflare Pages, Cloudflare Workers, EdgeOne Pages, Vercel, Netlify and Deno Deploy.
 
 - **One options object → CMS UI.** Generates `/admin/index.html` and `/admin/config.yml` into your build output from a single `sveltia({ ... })` call.
 - **External media library.** Configures Sveltia's Cloudflare R2 media library, with the secret key entered in the CMS UI (never written to disk).
-- **Production-ready OAuth.** Ships the exact GitHub OAuth edge function used in real deployments for Cloudflare Pages (`functions/auth.js`), EdgeOne Pages (`edge-functions/auth.js`), Vercel (`api/auth.js`), Netlify (`netlify/edge-functions/auth.js`) and Deno Deploy (`serve.js`), plus an `init` command that wires it up.
+- **Production-ready OAuth.** Ships the exact GitHub OAuth edge function used in real deployments for Cloudflare Pages (`functions/auth.js`), EdgeOne Pages (`edge-functions/auth.js`), Cloudflare Workers (`src/pages/auth.ts` for Astro, `workers-auth.js` for a plain Worker), Vercel (`api/auth.js`), Netlify (`netlify/edge-functions/auth.js`) and Deno Deploy (`serve.js`), plus an `init` command that detects the platform and wires it up.
 - **Typed content loader.** `astro-sveltia-pages/loader` reads the generated config and loads entries with automatic Zod schema generation.
 
 ## Contents
@@ -115,34 +115,34 @@ All configuration lives in the `sveltia({ ... })` options object. The integratio
 
 ### Options reference
 
-| Option              | Type                                                           | Default               | Description                                                                                                                                     |
-| ------------------- | -------------------------------------------------------------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `repo`              | `string`                                                       | —                     | GitHub repository, `owner/name`. Required.                                                                                                      |
-| `branch`            | `string`                                                       | `"main"`              | Branch CMS changes are committed to.                                                                                                            |
-| `siteUrl`           | `string`                                                       | Astro `site`          | Origin used as CMS `base_url`. Build fails when neither is set.                                                                                 |
-| `collections`       | `SveltiaCollection[]`                                          | —                     | Mapped 1:1 into the CMS config. Required.                                                                                                       |
-| `r2`                | `object`                                                       | —                     | Cloudflare R2 external media library (see [Media Storage](#cloudflare-r2-media-storage)).                                                       |
-| `mediaFolder`       | `string`                                                       | `"public/images"`     | CMS `media_folder`.                                                                                                                             |
-| `publicFolder`      | `string`                                                       | `"/images"`           | CMS `public_folder`.                                                                                                                            |
-| `appTitle`          | `string`                                                       | `"Sveltia CMS"`       | Browser tab / login page title.                                                                                                                 |
-| `logo`              | `{ src, ... }`                                                 | —                     | CMS logo, forwarded as `logo`.                                                                                                                  |
-| `backendName`       | `string`                                                       | `"github"`            | Git backend name.                                                                                                                               |
-| `sveltiaVersion`    | `string`                                                       | `"0.270.0"`           | Sveltia version loaded from unpkg, **pinned** for reproducibility (previously `"latest"`). Override only to upgrade deliberately.               |
-| `extraConfig`       | `object`                                                       | —                     | Escape hatch, shallowly merged into the generated config. Colliding keys override the generated value and emit one warning per key.             |
-| `platform`          | `"cloudflare" \| "edgeone" \| "vercel" \| "netlify" \| "deno"` | `"cloudflare"`        | Deployment platform of the OAuth proxy. Selects the function template and the dashboard the environment variables are configured in.            |
-| `singletons`        | `unknown[]`                                                    | —                     | Singleton files, forwarded as `singletons`.                                                                                                     |
-| `assetCollections`  | `unknown[]`                                                    | —                     | Asset collections, forwarded as `asset_collections`.                                                                                            |
-| `i18n`              | `object`                                                       | —                     | Global i18n options, forwarded as `i18n`.                                                                                                       |
-| `readonly`          | `boolean`                                                      | `false`               | Make the whole CMS read-only, forwarded as `readonly`.                                                                                          |
-| `showPreviewLinks`  | `boolean`                                                      | — (Sveltia: `true`)   | Show live/deploy-preview links; forwarded as `show_preview_links` **only when set**.                                                            |
-| `displayUrl`        | `string`                                                       | —                     | URL linked from the UI, forwarded as `display_url`.                                                                                             |
-| `logoutRedirectUrl` | `string`                                                       | —                     | Post-logout redirect URL, forwarded as `logout_redirect_url`.                                                                                   |
-| `editor`            | `object`                                                       | —                     | Editor view options, forwarded as `editor`.                                                                                                     |
-| `publishMode`       | `string \| object`                                             | — (Sveltia: `simple`) | Publish mode, forwarded as `publish_mode` **only when set**.                                                                                    |
-| `fieldDefaults`     | `object`                                                       | —                     | Default field options, forwarded as `field_defaults`.                                                                                           |
-| `output`            | `object`                                                       | —                     | Data output options, forwarded as `output`.                                                                                                     |
-| `slug`              | `object`                                                       | —                     | Slug options for entries and assets, forwarded as `slug`. Sveltia deprecated collection-level `slug_length`; use `slug: { maxlength }` instead. |
-| `logoUrl`           | `string`                                                       | —                     | Entrance page / favicon logo URL, forwarded as `logo: { src }` — Sveltia deprecated the `logo_url` key; the option name is unchanged.           |
+| Option              | Type                                                                        | Default               | Description                                                                                                                                                                                                                                                           |
+| ------------------- | --------------------------------------------------------------------------- | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `repo`              | `string`                                                                    | —                     | GitHub repository, `owner/name`. Required.                                                                                                                                                                                                                            |
+| `branch`            | `string`                                                                    | `"main"`              | Branch CMS changes are committed to.                                                                                                                                                                                                                                  |
+| `siteUrl`           | `string`                                                                    | Astro `site`          | Origin used as CMS `base_url`. Build fails when neither is set.                                                                                                                                                                                                       |
+| `collections`       | `SveltiaCollection[]`                                                       | —                     | Mapped 1:1 into the CMS config. Required.                                                                                                                                                                                                                             |
+| `r2`                | `object`                                                                    | —                     | Cloudflare R2 external media library (see [Media Storage](#cloudflare-r2-media-storage)).                                                                                                                                                                             |
+| `mediaFolder`       | `string`                                                                    | `"public/images"`     | CMS `media_folder`.                                                                                                                                                                                                                                                   |
+| `publicFolder`      | `string`                                                                    | `"/images"`           | CMS `public_folder`.                                                                                                                                                                                                                                                  |
+| `appTitle`          | `string`                                                                    | `"Sveltia CMS"`       | Browser tab / login page title.                                                                                                                                                                                                                                       |
+| `logo`              | `{ src, ... }`                                                              | —                     | CMS logo, forwarded as `logo`.                                                                                                                                                                                                                                        |
+| `backendName`       | `string`                                                                    | `"github"`            | Git backend name.                                                                                                                                                                                                                                                     |
+| `sveltiaVersion`    | `string`                                                                    | `"0.270.0"`           | Sveltia version loaded from unpkg, **pinned** for reproducibility (previously `"latest"`). Override only to upgrade deliberately.                                                                                                                                     |
+| `extraConfig`       | `object`                                                                    | —                     | Escape hatch, shallowly merged into the generated config. Colliding keys override the generated value and emit one warning per key.                                                                                                                                   |
+| `platform`          | `"cloudflare" \| "workers" \| "edgeone" \| "vercel" \| "netlify" \| "deno"` | auto-detected         | Deployment platform of the OAuth proxy. Only affects the deployment hint printed after `astro build`; the artifact is created by `astro-sveltia-pages init`, which detects the platform when `--platform` is omitted (see [Platform detection](#platform-detection)). |
+| `singletons`        | `unknown[]`                                                                 | —                     | Singleton files, forwarded as `singletons`.                                                                                                                                                                                                                           |
+| `assetCollections`  | `unknown[]`                                                                 | —                     | Asset collections, forwarded as `asset_collections`.                                                                                                                                                                                                                  |
+| `i18n`              | `object`                                                                    | —                     | Global i18n options, forwarded as `i18n`.                                                                                                                                                                                                                             |
+| `readonly`          | `boolean`                                                                   | `false`               | Make the whole CMS read-only, forwarded as `readonly`.                                                                                                                                                                                                                |
+| `showPreviewLinks`  | `boolean`                                                                   | — (Sveltia: `true`)   | Show live/deploy-preview links; forwarded as `show_preview_links` **only when set**.                                                                                                                                                                                  |
+| `displayUrl`        | `string`                                                                    | —                     | URL linked from the UI, forwarded as `display_url`.                                                                                                                                                                                                                   |
+| `logoutRedirectUrl` | `string`                                                                    | —                     | Post-logout redirect URL, forwarded as `logout_redirect_url`.                                                                                                                                                                                                         |
+| `editor`            | `object`                                                                    | —                     | Editor view options, forwarded as `editor`.                                                                                                                                                                                                                           |
+| `publishMode`       | `string \| object`                                                          | — (Sveltia: `simple`) | Publish mode, forwarded as `publish_mode` **only when set**.                                                                                                                                                                                                          |
+| `fieldDefaults`     | `object`                                                                    | —                     | Default field options, forwarded as `field_defaults`.                                                                                                                                                                                                                 |
+| `output`            | `object`                                                                    | —                     | Data output options, forwarded as `output`.                                                                                                                                                                                                                           |
+| `slug`              | `object`                                                                    | —                     | Slug options for entries and assets, forwarded as `slug`. Sveltia deprecated collection-level `slug_length`; use `slug: { maxlength }` instead.                                                                                                                       |
+| `logoUrl`           | `string`                                                                    | —                     | Entrance page / favicon logo URL, forwarded as `logo: { src }` — Sveltia deprecated the `logo_url` key; the option name is unchanged.                                                                                                                                 |
 
 `collections` entries require `name`, `folder` and `fields`; every other Sveltia collection option (`create`, collection-level `slug`, `i18n`, `media_folder`, …) is passed through unchanged.
 
@@ -157,7 +157,7 @@ All configuration lives in the `sveltia({ ... })` options object. The integratio
 
 ### Authentication (GitHub OAuth)
 
-The package does not host OAuth endpoints itself. Instead it ships the exact edge function used in production by real deployments. The OAuth logic (state signing, token exchange, `postMessage` handover) is platform agnostic; only the runtime accessors differ, so the same implementation runs on Cloudflare Pages, EdgeOne Pages, Vercel, Netlify and Deno Deploy. The `init` command copies the matching template for the platform selected with `--platform` (default `cloudflare`); Cloudflare and EdgeOne share one bundle that auto-detects the runtime per request.
+The package does not host OAuth endpoints itself. Instead it ships the exact edge function used in production by real deployments. The OAuth logic (state signing, token exchange, `postMessage` handover) is platform agnostic; only the runtime accessors differ, so the same implementation runs on Cloudflare Pages, Cloudflare Workers, EdgeOne Pages, Vercel, Netlify and Deno Deploy. The `init` command copies the matching template for the deployment platform: pass `--platform`, or omit it to let `init` detect the platform from the project (see [Platform detection](#platform-detection)). Cloudflare Pages, Cloudflare Workers and EdgeOne share one runtime adapter.
 
 > **Security:** Since 0.3.0 the GitHub token is posted back **only** to the configured `CMS_ORIGIN` (`https`, or `http://localhost` for local dev) — never to `"*"`. An attacker page that opens the auth popup cannot receive it. The receiving CMS must still verify `event.origin === CMS_ORIGIN`. `CMS_ORIGIN` is **required**; the auth endpoint returns `500` when it is missing or invalid.
 
@@ -187,6 +187,68 @@ The package does not host OAuth endpoints itself. Instead it ships the exact edg
 
 4. Redeploy. The CMS login button now uses GitHub OAuth; Sveltia receives the token via `authorization:github:success:` postMessage (with an `#access_token=` fallback). The generated config uses `base_url: {siteUrl}` and `auth_endpoint: auth`, which is the route served by `functions/auth.js`.
 
+#### Cloudflare Workers
+
+Cloudflare Workers run the OAuth proxy inside the Worker that already serves your site — there is no `functions/` directory. `init` picks the artifact from the project type:
+
+| Project                                                             | `init` writes                    | How `/auth` is served                                             |
+| ------------------------------------------------------------------- | -------------------------------- | ----------------------------------------------------------------- |
+| Astro with the `@astrojs/cloudflare` adapter (SSR or static output) | `src/pages/auth.ts`              | Astro server endpoint (`prerender = false`) inside the SSR Worker |
+| Plain Worker (`main` in the wrangler config, no Astro project)      | `workers-auth.js` (project root) | Module Worker with a `default { fetch }` handler                  |
+
+1. Run the init command from your project root. The platform is detected from the Astro adapter and the wrangler config:
+
+    ```bash
+    pnpm exec astro-sveltia-pages init --site-url https://example.com
+    ```
+
+    The same five variables are appended to `.env.example`, with the Workers dashboard named as the place to configure them.
+
+2. Create a GitHub OAuth App at <https://github.com/settings/developers> with the authorization callback URL `{siteUrl}/auth`.
+
+3. Set the environment variables in the **Cloudflare dashboard** (Workers & Pages → your Worker → Settings → Variables & Secrets) or with `wrangler secret put <NAME>`:
+
+    - `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `ENVIRONMENT=production`, `SITE_URL`, `CMS_ORIGIN` (see the Cloudflare Pages section for the exact meaning).
+
+    Secrets belong in the dashboard or in `wrangler secret put`; never write them into `wrangler.jsonc`.
+
+4. Plain Workers only: forward `/auth` from your Worker's `fetch` handler, or deploy `workers-auth.js` as its own Worker with the route `example.com/auth`:
+
+    ```js
+    import auth from "./workers-auth.js";
+
+    export default {
+        async fetch(request, env, ctx) {
+            if (new URL(request.url).pathname === "/auth") {
+                return auth.fetch(request, env, ctx);
+            }
+            // ...the rest of your Worker
+        },
+    };
+    ```
+
+5. Redeploy (a push to the production branch triggers Workers Builds, or run `wrangler deploy`). The CMS login button uses GitHub OAuth exactly like on Cloudflare Pages.
+
+The generated `src/pages/auth.ts` imports `env` from `cloudflare:workers`, the way the Cloudflare adapter exposes bindings. `astro check` needs the Worker types to type-check that import: run `wrangler types`, or install `@cloudflare/workers-types`.
+
+#### Platform detection
+
+When `--platform` is omitted, `init` inspects the project (read-only) and prints the evidence it used, for example `Detected platform: Cloudflare Workers (Astro adapter @astrojs/cloudflare + wrangler.jsonc)`. Pass `--platform` to override the result. `init` never overwrites an existing auth file.
+
+| Signal in the project                                            | Detected platform  | Generated file                   |
+| ---------------------------------------------------------------- | ------------------ | -------------------------------- |
+| Astro adapter `@astrojs/cloudflare`, no `pages_build_output_dir` | Cloudflare Workers | `src/pages/auth.ts`              |
+| wrangler config with a `main` entry, no Astro project            | Cloudflare Workers | `workers-auth.js`                |
+| wrangler config with `pages_build_output_dir`                    | Cloudflare Pages   | `functions/auth.js`              |
+| `functions/` directory exists                                    | Cloudflare Pages   | `functions/auth.js`              |
+| `@astrojs/vercel` adapter or `vercel.json`                       | Vercel             | `api/auth.js`                    |
+| `@astrojs/netlify` adapter or `netlify.toml`                     | Netlify            | `netlify/edge-functions/auth.js` |
+| `@edgeone/astro` adapter or `edgeone.json`                       | EdgeOne Pages      | `edge-functions/auth.js`         |
+| `@astrojs/deno` adapter or `deno.json` / `deno.jsonc`            | Deno Deploy        | `serve.js`                       |
+| None of the above                                                | Cloudflare Pages   | `functions/auth.js`              |
+
+The same detection selects the deployment hint printed after `astro build`; set the `platform` option to pin it. Platform-exclusive config files (`vercel.json`, `netlify.toml`, `edgeone.json`, `deno.json`) take precedence over the Astro adapter.
+
 #### EdgeOne Pages
 
 The EdgeOne Pages deployment is the same flow with two differences: the function lives in `edge-functions/` and the environment variables are configured in the EdgeOne dashboard.
@@ -197,7 +259,7 @@ The EdgeOne Pages deployment is the same flow with two differences: the function
     pnpm exec astro-sveltia-pages init --platform edgeone --site-url https://example.com
     ```
 
-    This copies the EdgeOne template to `edge-functions/auth.js` and writes the same five variables to `.env.example`. The default platform is `cloudflare`, so `--platform cloudflare` (or no flag) keeps the previous behaviour.
+    This copies the EdgeOne template to `edge-functions/auth.js` and writes the same five variables to `.env.example`. Without the flag the platform is detected from the project (see [Platform detection](#platform-detection)); `--platform cloudflare` forces the Cloudflare Pages layout.
 
 2. Create a GitHub OAuth App at <https://github.com/settings/developers> with the authorization callback URL of the **EdgeOne domain**: `https://{your-edgeone-domain}/auth`.
 
@@ -375,6 +437,20 @@ export { onRequest };
 import { onRequest } from "astro-sveltia-pages/functions/edgeone";
 
 export { onRequest };
+```
+
+```js
+// your Worker entry (Cloudflare Workers)
+import auth from "astro-sveltia-pages/functions/workers";
+
+export default {
+    async fetch(request, env, ctx) {
+        if (new URL(request.url).pathname === "/auth") {
+            return auth.fetch(request, env, ctx);
+        }
+        // ...the rest of your Worker
+    },
+};
 ```
 
 `astro-sveltia-pages/functions` (stable API) exports `createAuthHandler()`, `signState()`, `verifyState()` and the `PlatformAdapter` types. Pass `platform: "cloudflare" | "edgeone" | "vercel" | "netlify" | "deno" | "auto"` to pin or auto-detect the platform per request.
@@ -569,8 +645,52 @@ Then load content per locale with the loader:
 export const collections = {
     blog_en: defineCollection({ loader: sveltiaLoader("blog", { locale: "en" }) }),
     blog_zh: defineCollection({ loader: sveltiaLoader("blog", { locale: "zh" }) }),
-};
+});
 ```
+
+#### Reference structure
+
+Every multi-language deployment built with this package generates the same `config.yml` layout. Use it as the checklist when you compare your project against a reference site:
+
+| Aspect           | Generated `config.yml`                                                                                                 | Set through                   |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------- | ----------------------------- |
+| Collections      | One folder collection per content type, e.g. `folder: src/content/products`                                            | `collections`                 |
+| Global i18n      | `i18n.structure: multiple_folders`, `i18n.locales: [en, …]`, `i18n.default_locale: en`                                 | `i18n`                        |
+| Locale switcher  | Sveltia's locale switcher; every locale — **including the default locale** — is saved to `{folder}/{locale}/{slug}.md` | Sveltia (runtime)             |
+| Field-level i18n | `i18n: duplicate` copies a shared field to every locale; `i18n: true` marks a translatable field                       | Field definitions             |
+| Save behaviour   | Collection `i18n.save_all_locales: false`: saving writes only the locale being edited                                  | Collection `i18n`             |
+| Media            | Global and per-collection `media_folder` / `public_folder`                                                             | `mediaFolder`, `publicFolder` |
+
+The options that produce it:
+
+```js
+sveltia({
+    repo: "owner/site",
+    mediaFolder: "public/images",
+    publicFolder: "/images",
+    i18n: {
+        structure: "multiple_folders",
+        locales: ["en", "es", "ar"],
+        default_locale: "en",
+    },
+    collections: [
+        {
+            name: "products",
+            folder: "src/content/products", // en/, es/ and ar/ each hold the same slugs
+            media_folder: "../../public/images/products",
+            public_folder: "/images/products",
+            i18n: { save_all_locales: false },
+            fields: [
+                { name: "title", widget: "string", i18n: true }, // translated
+                { name: "slug", widget: "string", i18n: "duplicate" }, // shared
+                { name: "body", widget: "markdown", i18n: true },
+            ],
+        },
+    ],
+});
+```
+
+Every build logs the generated layout as `CMS structure: collections: products (src/content/products, save_all_locales: false); i18n: multiple_folders [en, es, ar], default_locale: en; media: public/images -> /images`, so the structure can be checked without opening `config.yml`.
 
 **Notes:**
 

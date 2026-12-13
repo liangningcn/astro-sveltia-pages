@@ -327,6 +327,7 @@ var autoAdapter = {
 function adapterFor(platform) {
     switch (platform) {
         case "cloudflare":
+        case "workers":
             return cloudflareAdapter;
         case "edgeone":
             return edgeoneAdapter;
@@ -691,6 +692,7 @@ function preflightResponse(context, url, adapter) {
             "Access-Control-Allow-Methods": "GET, OPTIONS",
             "Access-Control-Allow-Headers": "Content-Type",
             "Access-Control-Max-Age": "86400",
+            ...NO_STORE_HEADERS,
         },
     });
 }

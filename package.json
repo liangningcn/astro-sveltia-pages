@@ -1,11 +1,12 @@
 {
     "name": "astro-sveltia-pages",
-    "version": "0.6.4",
-    "description": "Generates /admin (index.html + config.yml) for Sveltia CMS, with Cloudflare R2 media support and a GitHub OAuth template for Cloudflare Pages and EdgeOne Pages.",
+    "version": "0.6.5",
+    "description": "Generates /admin (index.html + config.yml) for Sveltia CMS, with Cloudflare R2 media support and a GitHub OAuth proxy for Cloudflare Pages, Cloudflare Workers, EdgeOne Pages, Vercel, Netlify and Deno Deploy (platform auto-detected).",
     "keywords": [
         "astro-integration",
         "astro-loader",
         "cloudflare-pages",
+        "cloudflare-workers",
         "edgeone-pages",
         "oauth",
         "sveltiacms",
@@ -38,6 +39,7 @@
         "./functions": "./dist/functions/index.mjs",
         "./functions/internal": "./dist/functions/internal.mjs",
         "./functions/cloudflare": "./dist/functions/cloudflare.mjs",
+        "./functions/workers": "./dist/functions/workers.mjs",
         "./functions/edgeone": "./dist/functions/edgeone.mjs",
         "./package.json": "./package.json"
     },

@@ -7,6 +7,7 @@ import edgeoneDefault, {
 } from "../../src/functions/entries/edgeone.ts";
 import netlifyEntry from "../../src/functions/entries/netlify.ts";
 import vercelEntry from "../../src/functions/entries/vercel.ts";
+import workersEntry from "../../src/functions/entries/workers.ts";
 
 const ENV = {
     GITHUB_CLIENT_ID: "client-id",
@@ -167,6 +168,48 @@ describe("Netlify entry", () => {
         const response = await netlifyEntry(request, { env: {} });
 
         expect(response.status).toBe(500);
+    });
+});
+
+describe("Cloudflare Workers entry", () => {
+    it("handles the module Worker fetch(request, env, ctx) signature", async () => {
+        const request = new Request("https://example.com/auth", {
+            headers: { "CF-Connecting-IP": "198.51.100.20" },
+        });
+
+        const response = await workersEntry.fetch(request, ENV, {});
+
+        expect(response.status).toBe(302);
+        expect(response.headers.get("location")).toContain(
+            "https://github.com/login/oauth/authorize",
+        );
+        expect(response.headers.get("location")).toContain(
+            "redirect_uri=https%3A%2F%2Fexample.com%2Fauth",
+        );
+    });
+
+    it("reports missing credentials when env has no OAuth variables", async () => {
+        const response = await workersEntry.fetch(
+            new Request("https://example.com/auth"),
+            {},
+            {},
+        );
+
+        expect(response.status).toBe(500);
+    });
+
+    it("answers CORS preflight from the production origin without caching", async () => {
+        const response = await workersEntry.fetch(
+            new Request("https://example.com/auth", { method: "OPTIONS" }),
+            { ...ENV, ENVIRONMENT: "production" },
+            {},
+        );
+
+        expect(response.status).toBe(204);
+        expect(response.headers.get("access-control-allow-origin")).toBe(
+            "https://example.com",
+        );
+        expect(response.headers.get("cache-control")).toBe("no-store");
     });
 });
 

@@ -32,6 +32,7 @@ const PACKAGE_VERSION = (
 // if it were current code (that produced 3 confusing failures before).
 const CLI_SOURCES = [
     "../src/cli.ts",
+    "../src/detect-platform.ts",
     "../src/i18n-config.ts",
     "../src/i18n-template-check.ts",
     "../src/options.ts",

@@ -28,6 +28,12 @@ const TARGETS = [
         target: "auth.js",
     },
     {
+        platform: "Cloudflare Workers (module Worker)",
+        entry: "src/functions/entries/workers.ts",
+        outDir: "templates",
+        target: "workers-auth.js",
+    },
+    {
         platform: "Vercel Edge Functions",
         entry: "src/functions/entries/vercel.ts",
         outDir: "templates",
@@ -420,6 +426,7 @@ async function buildI18nTemplates() {
 // embed a personal noreply address. The literals are assembled at runtime so
 // this guard does not flag its own source while scanning `scripts/`.
 const PRIVATE_IDENTIFIER_PARTS = [
+    ["dermal", "fillerpro"],
     ["ref", "orteha"],
     ["char", "most"],
     ["next", "charm"],
