@@ -10,6 +10,62 @@ section below.
 
 ---
 
+## 0.6.7
+
+### Added
+
+- **Trusted publishing workflow** (`.github/workflows/publish.yml`): a `vX.Y.Z`
+  tag is checked against `package.json` and the default branch, the package is
+  built and verified once into a single tarball, its SHA-512 is recorded for
+  90 days, and the publish job downloads (never rebuilds) that artifact. npm
+  Trusted Publishing with provenance handles the upload.
+- **Post-publish registry verification** (`scripts/check-npm-release.mjs`):
+  compares npm's recorded integrity _and_ the actually downloaded tarball bytes
+  against the local artifact, with an idempotent preflight and a retry window —
+  a command failure alone is no longer treated as authoritative.
+- **Packed-consumer verification** (`scripts/check-packed-consumer.sh`): installs
+  the tarball into a throwaway Astro project at the peer floor and workspace
+  version, under both npm and isolated pnpm, and checks the public type surface
+  plus the generated `/admin` output.
+- **Engineering docs**: a compatibility matrix (`docs/compatibility.md`) and a
+  release runbook (`docs/releases.md`), adapted from the original project's
+  practices.
+
+### Fixed
+
+- **CI no longer fails on stale i18n template stamps.** 0.6.5 and 0.6.6 bumped
+  `I18N_TEMPLATE_VERSION` (and the package version) but did not regenerate the
+  three committed i18n snapshot files, which were still stamped `v0.6.4`. As a
+  result the dogfooded `init:i18n --check` CI gate failed with
+  `i18n 模板不是最新版本（需要 0.6.6）` even though every test passed. All three
+  snapshots — `.github/workflows/i18n-translate.yml`, `i18n/glossary.md` and
+  `scripts/remap-translations.sh` — are now restamped to `v0.6.7` through the
+  same `init:i18n` path users run, so the checked-in snapshots, the shipping
+  templates and the runtime version constant agree again.
+- **Declaration build no longer uses the experimental `tsgo` backend.** The
+  native preview binary writes `.d.ts` files into `os.tmpdir()`, which fails
+  with "Access is denied" on locked-down Windows temp folders. `vite.config.ts`
+  now builds declarations with the regular TypeScript compiler (`tsgo: true`
+  removed), matching what the CI verifier job actually needs.
+
+### Included from upstream (0.6.5 + 0.6.6)
+
+This release builds on the 0.6.6 baseline and therefore also contains the
+unreleased 0.6.5 work: Cloudflare Workers support, `init` platform
+auto-detection, the build hint following the Astro adapter, the `CMS structure`
+build log, the `workers` platform value, and the platform-detection ranking
+fix for dual Cloudflare Pages / EdgeOne deployments (0.6.6). See the 0.6.5 and
+0.6.6 sections below for details.
+
+### Migration
+
+- No action required for consumers: dependency upgrades are unaffected.
+- If you are upgrading a site that commits the three i18n files, re-run
+  `pnpm exec astro-sveltia-pages init:i18n` as usual so its stamp matches
+  `0.6.7`.
+
+---
+
 ## 0.6.6
 
 0.6.5 was tagged in git but never published to npm, so this release contains

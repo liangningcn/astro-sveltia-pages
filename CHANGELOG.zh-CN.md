@@ -8,6 +8,38 @@ English documentation: [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
+## 0.6.7
+
+### 新增
+
+- **可信发布工作流**（`.github/workflows/publish.yml`）：`vX.Y.Z` tag 会先与 `package.json` 版本及默认分支校验，随后一次性构建并验证单个 tarball，记录其 SHA-512 并留存 90 天；发布任务下载（而非重建）该产物，通过 npm Trusted Publishing + provenance 上传。
+- **发布后 registry 校验**（`scripts/check-npm-release.mjs`）：同时比对 npm 记录的 integrity 与**实际下载的 tarball 字节**和本地产物，带幂等 preflight 与重试窗口——命令退出失败不再被当作唯一结论。
+- **打包消费者验证**（`scripts/check-packed-consumer.sh`）：把 tarball 以 `file:` 安装进一次性 Astro 项目，在 peer 下限与工作区版本、npm 与隔离 pnpm 两种组合下检查公开类型面与生成的 `/admin` 产物。
+- **工程文档**：新增兼容性矩阵（`docs/compatibility.md`）与发布 runbook（`docs/releases.md`），借鉴自原项目的实践。
+
+### 修复
+
+- **CI 不再因 i18n 模板版本戳过期而失败。** 0.6.5 与 0.6.6 提升了
+  `I18N_TEMPLATE_VERSION`（以及包版本），却没有重新生成三个已提交的 i18n 快照文件——它们仍标记为 `v0.6.4`。结果是自测用的 `init:i18n --check` CI 关卡报
+  `i18n 模板不是最新版本（需要 0.6.6）` 而失败，尽管所有测试都通过。现在三个快照文件
+  （`.github/workflows/i18n-translate.yml`、`i18n/glossary.md`、
+  `scripts/remap-translations.sh`）已通过与用户相同的 `init:i18n` 路径重新标记为 `v0.6.7`，使仓库内快照、随包发布的模板与运行时版本常量重新一致。
+- **声明文件构建不再使用实验性的 `tsgo` 后端。** 该原生预览二进制会把 `.d.ts` 写入
+  `os.tmpdir()`，在权限受限的 Windows 临时目录下会报 “Access is denied”。
+  `vite.config.ts` 现改用常规 TypeScript 编译器生成声明（移除 `tsgo: true`），与 CI 验证任务的实际需求一致。
+
+### 包含的上游改动（0.6.5 + 0.6.6）
+
+本版本基于 0.6.6 基线，因此同时包含未发布到 npm 的 0.6.5 全部工作：Cloudflare Workers 支持、`init` 平台自动检测、构建提示跟随 Astro 适配器、`CMS structure` 构建日志、`workers` 平台取值，以及 0.6.6 针对 Cloudflare Pages / EdgeOne 双部署的平台检测排序修复。详见下方 0.6.5 与 0.6.6 小节。
+
+### 迁移
+
+- 消费者无需任何操作：依赖升级不受影响。
+- 若升级的是提交了该三份 i18n 文件的站点，请照常重跑
+  `pnpm exec astro-sveltia-pages init:i18n`，使其版本戳与 `0.6.7` 一致。
+
+---
+
 ## 0.6.6
 
 0.6.5 只打了 git tag，未发布到 npm，因此本版本包含 0.6.5 的全部内容以及下面的修复。
