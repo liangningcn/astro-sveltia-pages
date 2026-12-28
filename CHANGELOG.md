@@ -10,6 +10,108 @@ section below.
 
 ---
 
+## 0.7.0
+
+### Fixed
+
+- **`init:i18n` now follows imported options modules from `astro.config.*`.**
+  When the integration is configured as `sveltia(options)` / `sveltiaPages(sveltiaOptions)`
+  with `options` imported from a relative module, `init:i18n` now resolves that
+  import and gives it priority over generic `config.yml` / `public/admin/config.yml`
+  candidates. Previously those generated YAML files often held stale example
+  locale lists, silently producing a wrong `TARGET_LANGS` in the generated
+  workflow. The resolved options module path is emitted as `CONFIG_FILE`, and
+  the CI validator uses the same shared parser.
+- **`parseI18nConfig` now scopes locale parsing to the `i18n: {...}` block that
+  actually declares `locales`.** Standalone options files commonly contain
+  collection-level `i18n` objects (`initial_locales`), which previously could
+  be mistaken for the global i18n config.
+- Unresolvable variable arguments still fail loudly with `--config` guidance
+  instead of guessing a config file.
+
+### Changed
+
+- Extracted the shared i18n parsing helpers into `src/i18n-config.ts`, injected
+  verbatim into the CI validator so the CLI and CI never drift apart.
+- Updated both READMEs to document imported options module detection.
+
+---
+
+## 0.6.9
+
+### Changed
+
+- **The publish workflow's registry verification window is extended from 5 to
+  10 minutes.** npm's publish-time malware scanning (announced 2026-07-28)
+  delays a freshly published version's availability by ~5 minutes, up to 15+
+  at peak; the `Verify registry integrity` step now outwaits that window
+  instead of timing out on a healthy release.
+
+### Notes
+
+- This is the first release intended to go out through the CI `publish` job
+  via npm **Trusted Publishing** (OIDC). Configure the trusted publisher in
+  the npmjs.com package settings first (`liangningcn/astro-sveltia-pages`,
+  workflow `publish.yml`, no environment); local `pnpm publish` remains the
+  fallback while that is not configured.
+- The npmjs.com package page may take a while to render the README of a
+  freshly published version; the README is present in the published tarball.
+
+---
+
+## 0.6.8
+
+### Added
+
+- **Baidu Translate API support in the auto-translation workflow (Baidu-first).**
+  The generated `i18n-translate.yml` now splits target locales in
+  `Split target languages by engine`: the 28 common languages available to every
+  Baidu account go through `Translate with Baidu API` using
+  `BAIDU_TRANSLATE_APPID` / `BAIDU_TRANSLATE_SECRET`, while unsupported locales
+  and languages Baidu rejects at runtime (`58001`, auth/quota errors) are
+  delegated to DeepSeek via the existing `pelikhan/action-continuous-translation`
+  fallback. The translator (`src/baidu-translate.ts`, transpiled into the
+  workflow at build time) protects frontmatter keys, code fences, inline code,
+  Markdown links and HTML with opaque tokens, chunks requests within
+  `BAIDU_MAX_BYTES` (default 4500 bytes), respects `BAIDU_REQUEST_INTERVAL_MS`
+  (default 1200 ms for 1 QPS), and keeps a separate incremental cache at
+  `i18n-translations/baidu-<lang>.json`. `env.TRANSLATION_ENGINE: "deepseek"`
+  restores the previous behavior; `env.BAIDU_LANGS` (`locale=baiduCode`) lets
+  enterprise accounts enable Baidu's 200+ language list.
+- **Zod schemas for Sveltia 5's `seo` and `video` widgets** in `fieldToZod`,
+  covered by the JSON Schema exhaustiveness canary and dedicated tests.
+
+### Changed
+
+- **Pinned Sveltia CMS upgraded from `0.270.0` to `5.26.0`** in `package.json`,
+  `DEFAULT_SVELTIA_VERSION` and `sveltiaVersion` docs. The unpkg CMS UI and the
+  `@sveltia/cms` types/schema stay in lockstep.
+- The `CMS structure` build log now reports collection `initial_locales` instead
+  of the removed `save_all_locales` option.
+- `init:i18n` next-step guidance lists both Baidu and DeepSeek secrets.
+
+### Migration
+
+- **Sveltia 5.0 breaking changes:** seven deprecated options were removed and
+  now raise configuration errors — `automatic_deployments` → `skip_ci`,
+  `save_all_locales` → `initial_locales` (`save_all_locales: false` ≡
+  `initial_locales: all`), `omit_default_locale_from_filename` →
+  `omit_default_locale_from_file_path`, `multiple_folders_i18n_root` →
+  `multiple_root_folders`, `{{fields._slug}}` slug tags →
+  `slug: { editable: true }`, collection `slug_length` → global `slug.maxlength`,
+  and `yaml_quote` → `output.yaml.quote`. This package's own generated config
+  never emitted those options; the example config, docs and tests now use
+  `i18n: { initial_locales: ["en"] }` instead of `save_all_locales: false`.
+  Sites that must stay on 0.x can pass `sveltiaVersion: "0.270.0"`.
+- **Re-run `pnpm exec astro-sveltia-pages init:i18n`** in consumer repositories
+  to pick up the Baidu-first workflow (the three committed snapshots are stamped
+  `v0.6.8`). Add `BAIDU_TRANSLATE_APPID` and `BAIDU_TRANSLATE_SECRET` secrets to
+  use Baidu; keep `DEEPSEEK_API_KEY` for unsupported locales and fallback.
+  Existing `i18n-translations/<lang>.json` caches and `ALLOW_PARTIAL_TRANSLATIONS`
+  / retry behavior are unchanged.
+
+---
+
 ## 0.6.7
 
 ### Added

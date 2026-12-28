@@ -495,3 +495,47 @@ describe("i18n workflow 0.4.5 regression guards", () => {
         expect(cli).toContain('"--no-backup"');
     });
 });
+
+describe("i18n workflow 0.6.8 Baidu-first engine", () => {
+    const workflow = readFileSync(I18N_TEMPLATES.workflow, "utf-8");
+    const translator = readFileSync(
+        fileURLToPath(new URL("../src/baidu-translate.ts", import.meta.url)),
+        "utf-8",
+    );
+
+    it("defaults to Baidu-first and exposes Baidu credentials and tuning env", () => {
+        expect(workflow).toContain('TRANSLATION_ENGINE: "baidu-first"');
+        expect(workflow).toContain("BAIDU_TRANSLATE_APPID");
+        expect(workflow).toContain("BAIDU_TRANSLATE_SECRET");
+        expect(workflow).toContain("BAIDU_API_BASE");
+        expect(workflow).toContain("BAIDU_LANGS");
+        expect(workflow).toContain("BAIDU_MAX_BYTES");
+        expect(workflow).toContain("BAIDU_REQUEST_INTERVAL_MS");
+    });
+
+    it("splits locales and delegates unsupported ones to DeepSeek", () => {
+        expect(workflow).toContain("Split target languages by engine");
+        expect(workflow).toContain("steps.langs.outputs.baidu_langs");
+        expect(workflow).toContain("steps.langs.outputs.deepseek_langs");
+        expect(workflow).toContain("lang: ${{ steps.langs.outputs.deepseek_langs }}");
+        expect(workflow).toContain("if: steps.langs.outputs.deepseek_langs != ''");
+        expect(translator).toContain("splitLanguagesByEngine");
+    });
+
+    it("runs Baidu translation before verification and reports fallback languages", () => {
+        expect(workflow).toContain("Translate with Baidu API");
+        expect(workflow).toContain("steps.baidu.outputs.fallback_langs");
+        expect(workflow).toContain("fallback_langs=");
+        expect(workflow).toContain("baidu-${lang.toLowerCase()}.json");
+        expect(workflow).toContain("runBaiduTranslation(");
+    });
+
+    it("injects the tested TypeScript translator into every workflow marker", () => {
+        const begin = "// BEGIN GENERATED BAIDU TRANSLATOR";
+        const end = "// END GENERATED BAIDU TRANSLATOR";
+        expect(workflow.split(begin).length - 1).toBe(2);
+        expect(workflow.split(end).length - 1).toBe(2);
+        expect(workflow).toContain("function runBaiduTranslation");
+        expect(workflow).toContain("function resolveBaiduCode");
+    });
+});

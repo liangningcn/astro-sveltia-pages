@@ -2,6 +2,7 @@ import type {
     CodeField,
     EntryCollection,
     Field,
+    FieldListItem,
     FileField,
     HiddenField,
     ImageField,
@@ -10,6 +11,8 @@ import type {
     SelectField,
     SelectFieldValue,
     VariableFieldType,
+    VariableFieldTypeListItem,
+    VideoField,
 } from "@sveltia/cms";
 import type { ImageFunction } from "astro/content/config";
 import { z } from "astro/zod";
@@ -17,11 +20,32 @@ import { z } from "astro/zod";
 // Upstream ObjectField/ListField are unions whose variant-specific props can't
 // be read without narrowing; these loose shapes cover all variants at once.
 export type LooseObjectField = {
-    fields?: Field[];
-    types?: VariableFieldType[];
+    fields?: FieldListItem[];
+    types?: VariableFieldTypeListItem[];
     typeKey?: string;
 };
 export type LooseListField = LooseObjectField & { field?: Field };
+
+/**
+ * Sveltia 5 allows `{ include: "fieldset" }` entries in field lists. Fieldset
+ * expansion requires the config-level `fieldsets` map, which the loader does
+ * not resolve; filter includes out so ordinary fields keep working.
+ */
+export function asFields(items: readonly FieldListItem[] | undefined): Field[] {
+    if (!items) {
+        return [];
+    }
+    return items.filter((item): item is Field => !("include" in item));
+}
+
+export function asVariableTypes(
+    items: readonly VariableFieldTypeListItem[] | undefined,
+): VariableFieldType[] {
+    if (!items) {
+        return [];
+    }
+    return items.filter((item): item is VariableFieldType => !("include" in item));
+}
 
 export type SchemaContext = {
     image?: ImageFunction;
@@ -169,17 +193,18 @@ export function selectValuesToZod(values: SelectFieldValue[]): z.ZodType {
 type ZodObjectShape = z.ZodObject<Record<string, z.ZodType>>;
 
 function variantsToDiscriminatedUnion(
-    variants: VariableFieldType[],
+    variants: VariableFieldTypeListItem[],
     typeKey: string,
     ctx?: SchemaContext,
 ): z.ZodType {
-    if (variants.length === 0) {
+    const resolved = asVariableTypes(variants);
+    if (resolved.length === 0) {
         return z.object({});
     }
-    const schemas = variants.map((variant) =>
+    const schemas = resolved.map((variant) =>
         z.object({
             [typeKey]: z.literal(variant.name),
-            ...fieldsToShape(variant.fields ?? [], ctx),
+            ...fieldsToShape(asFields(variant.fields), ctx),
         }),
     );
     if (schemas.length === 1) {
@@ -222,6 +247,12 @@ function imageFieldToZod(field: Field, ctx?: SchemaContext): z.ZodType {
  */
 function relationFieldToZod(field: Field, ctx?: SchemaContext): z.ZodType {
     const { collection, multiple } = field as RelationField;
+    // Sveltia 5 allows multi-collection relations (`collections` instead of
+    // `collection`); without a single target collection the stored ID shape is
+    // left as a string.
+    if (!collection) {
+        return multiple ? z.array(z.string()) : z.string();
+    }
     const refSchema = z.object({ collection: z.literal(collection), id: z.string() });
     if (ctx) {
         ctx.relationSchemas.set(refSchema, collection);
@@ -264,12 +295,35 @@ function hiddenFieldToZod(field: Field): z.ZodType {
     }
 }
 
+/**
+ * SEO fields store a flat object of named properties (`title`, `description`,
+ * `image`, `canonical`, `noindex`, `keywords`, plus any custom fields declared
+ * in `fields`). Keep the shape permissive so custom SEO properties validate.
+ */
+function seoFieldToZod(): z.ZodType {
+    return z.record(z.string(), z.any());
+}
+
+/**
+ * Video fields store a URL/path string, or an object with `src` plus the
+ * configured metadata properties when `fields` is set. Like `image`, `multiple`
+ * wraps the value in an array.
+ */
+function videoFieldToZod(field: Field): z.ZodType {
+    const { fields, multiple } = field as VideoField;
+    const inner =
+        fields && fields.length > 0
+            ? z.object({ src: z.string() }).passthrough()
+            : z.string();
+    return multiple ? z.array(inner) : inner;
+}
+
 function objectFieldToZod(field: Field, ctx?: SchemaContext): z.ZodType {
     const { fields, types, typeKey = "type" } = field as LooseObjectField;
     if (types) {
         return variantsToDiscriminatedUnion(types, typeKey, ctx);
     }
-    return z.object(fields ? fieldsToShape(fields, ctx) : {});
+    return z.object(fieldsToShape(asFields(fields), ctx));
 }
 
 function listFieldToZod(field: Field, ctx?: SchemaContext): z.ZodType {
@@ -287,7 +341,7 @@ function listFieldToZod(field: Field, ctx?: SchemaContext): z.ZodType {
         return z.array(variantsToDiscriminatedUnion(types, typeKey, ctx));
     }
     if (fields) {
-        return z.array(z.object(fieldsToShape(fields, ctx)));
+        return z.array(z.object(fieldsToShape(asFields(fields), ctx)));
     }
     if (singleField) {
         return z.array(fieldToZod(singleField, ctx));
@@ -337,6 +391,12 @@ export function fieldToZod(field: Field, ctx?: SchemaContext): z.ZodType {
         case "hidden":
             return hiddenFieldToZod(field);
 
+        case "seo":
+            return seoFieldToZod();
+
+        case "video":
+            return videoFieldToZod(field);
+
         case "object":
             return objectFieldToZod(field, ctx);
 
@@ -349,7 +409,7 @@ export function fieldToZod(field: Field, ctx?: SchemaContext): z.ZodType {
 }
 
 export function sveltiaSchema(
-    fields: Field[],
+    fields: readonly FieldListItem[] | undefined,
     {
         excludeBody = true,
         rawBody = false,
@@ -357,7 +417,7 @@ export function sveltiaSchema(
     }: { excludeBody?: boolean; rawBody?: boolean; ctx?: SchemaContext } = {},
 ): z.ZodObject<Record<string, z.ZodType>> {
     const shape: Record<string, z.ZodType> = {};
-    for (const field of fields) {
+    for (const field of asFields(fields)) {
         if (excludeBody && isBodyField(field)) {
             continue;
         }

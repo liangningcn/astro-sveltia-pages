@@ -15,7 +15,7 @@ export default defineConfig({
             mediaFolder: "public/images",
             publicFolder: "/images",
             appTitle: "My CMS",
-            // sveltiaVersion defaults to the pinned 0.270.0; override only if needed.
+            // sveltiaVersion defaults to the pinned 5.26.0; override only if needed.
 
             // Optional: Cloudflare R2 external media library.
             // The secret access key is entered in the CMS UI on first use,
@@ -62,7 +62,7 @@ export default defineConfig({
                     folder: "src/content/authors",
                     // 作者集合【不纳入 CI 自动翻译】：push 触发器已排除，force 模式也由
                     // i18n-translate.yml 的 SKIP_COLLECTIONS=authors 兜底跳过。
-                    i18n: { save_all_locales: false, initial_locales: ["en"] },
+                    i18n: { initial_locales: ["en"] },
                     create: true,
                     identifier_field: "name",
                     slug: "{{slug}}",
@@ -93,7 +93,7 @@ export default defineConfig({
                     // authors 与单例保持默认 simple（保存即发布）。
                     publish_mode: "editorial_workflow",
                     // 只提交英文源；CI 负责其余语言（见 i18n-translate.yml）。
-                    i18n: { save_all_locales: false, initial_locales: ["en"] },
+                    i18n: { initial_locales: ["en"] },
                     create: true,
                     slug: "{{slug}}",
                     sortable_fields: ["title", "date"],

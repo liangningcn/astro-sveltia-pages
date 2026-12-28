@@ -20,6 +20,8 @@ type InlineBlockResult = {
     block: string;
 };
 
+type OptionsImport = { variable: string; specifier: string };
+
 const LANGUAGE_SHAPE = /^[a-z]{2,3}(?:-[A-Za-z]{2,4})?$/i;
 
 function stripConfigComments(text: string): string {
@@ -243,6 +245,25 @@ function balancedObject(text: string, openIndex: number): string | null {
 }
 
 /**
+ * Isolates the `i18n: {...}` object that actually declares `locales: [...]`.
+ * A standalone options file may also contain collection-level `i18n: {...}`
+ * objects (with `initial_locales` but no global `locales`), so the first
+ * `i18n:` block is not necessarily the right one. Falls back to the whole text
+ * for YAML configs, where `i18n:` has no `{...}` body.
+ */
+function extractI18nScope(text: string): string {
+    for (const match of text.matchAll(/(?<![\w])i18n\s*:\s*\{/g)) {
+        const block = balancedObject(text, match.index + match[0].length - 1);
+
+        if (block && extractLocalesBlock(block)) {
+            return block;
+        }
+    }
+
+    return text;
+}
+
+/**
  * Isolates the inline `sveltia({...})` options object. Anything that cannot be
  * resolved statically (a variable argument, spread, conditional) is reported
  * rather than guessed — a wrong target-language list silently produces zero
@@ -283,6 +304,112 @@ function extractInlineSveltiaBlock(text: string): InlineBlockResult {
     return { status: "not-found", block: "" };
 }
 
+/**
+ * When `astro.config.*` passes an imported options object to the integration
+ * (`sveltia(options)` / `sveltiaPages(sveltiaOptions)`), return the identifier
+ * and the module specifier it came from. Inline calls and non-imported
+ * arguments return null.
+ */
+function extractIntegrationOptionsImport(text: string): OptionsImport | null {
+    const clean = stripConfigComments(text);
+
+    if (extractInlineSveltiaBlock(clean).status !== "variable-reference") {
+        return null;
+    }
+
+    const names = integrationNames(clean)
+        .map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+        .join("|");
+    const call = new RegExp(
+        `(?<![\\w$.])(${names})\\s*\\(\\s*([A-Za-z_$][\\w$]*)\\s*\\)`,
+        "g",
+    );
+
+    for (const match of clean.matchAll(call)) {
+        const variable = match[2];
+        const importRe = new RegExp(
+            `import\\s+(?:\\{[^}]*\\b${variable}\\b[^}]*\\}|${variable})\\s+from\\s*["']([^"']+)["']`,
+            "g",
+        );
+        const imported = importRe.exec(clean);
+
+        if (imported) {
+            return { variable, specifier: imported[1] };
+        }
+    }
+
+    return null;
+}
+
+function normalizeModulePath(basePath: string, specifier: string): string {
+    const segments = (basePath ? basePath.split("/").slice(0, -1) : []).concat(
+        specifier.split("/"),
+    );
+    const normalized: string[] = [];
+
+    for (const segment of segments) {
+        if (!segment || segment === ".") {
+            continue;
+        }
+
+        if (segment === "..") {
+            normalized.pop();
+            continue;
+        }
+
+        normalized.push(segment);
+    }
+
+    return normalized.join("/");
+}
+
+/**
+ * Follows a relative options import from an Astro config to the first existing
+ * file, matching Node/TS extension resolution. `existsFile` is injected so
+ * this helper stays pure and can be shared verbatim with the CI validator:
+ * neither the CLI nor CI should guess a config when the import cannot be read.
+ */
+function resolveOptionsImport(
+    configPath: string,
+    text: string,
+    existsFile: (relativePath: string) => boolean,
+): { path: string; variable: string; specifier: string } | null {
+    const imported = extractIntegrationOptionsImport(text);
+
+    if (!imported) {
+        return null;
+    }
+
+    const specifier = imported.specifier.replace(/[?#].*$/, "");
+
+    if (!specifier.startsWith("./") && !specifier.startsWith("../")) {
+        return null;
+    }
+
+    const base = normalizeModulePath(configPath.replace(/\\/g, "/"), specifier);
+    const candidates = /\.[cm]?[jt]sx?$/i.test(base)
+        ? [base]
+        : [
+              ...[".mjs", ".js", ".mts", ".ts", ".cjs"].map((ext) => `${base}${ext}`),
+              `${base}/index.mjs`,
+              `${base}/index.js`,
+              `${base}/index.mts`,
+              `${base}/index.ts`,
+          ];
+
+    for (const candidate of candidates) {
+        if (existsFile(candidate)) {
+            return {
+                path: candidate,
+                variable: imported.variable,
+                specifier: imported.specifier,
+            };
+        }
+    }
+
+    return null;
+}
+
 function parseFailure(error: string): I18nParseResult {
     return {
         ok: false,
@@ -319,6 +446,7 @@ function parseI18nConfig(text: string, isAstroConfig: boolean): I18nParseResult 
         scope = inline.block;
     }
 
+    scope = extractI18nScope(scope);
     const locales = extractLocales(scope);
 
     if (locales.length === 0) {
@@ -424,13 +552,17 @@ export {
     describeParseError,
     diffLocales,
     extractDefaultLocale,
+    extractI18nScope,
     extractInlineSveltiaBlock,
+    extractIntegrationOptionsImport,
     extractLocales,
     extractStructure,
     integrationNames,
     localeKey,
+    normalizeModulePath,
     parseI18nConfig,
     parseLocaleList,
+    resolveOptionsImport,
     stripConfigComments,
     unionLocales,
 };

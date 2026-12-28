@@ -127,7 +127,7 @@ All configuration lives in the `sveltia({ ... })` options object. The integratio
 | `appTitle`          | `string`                                                                    | `"Sveltia CMS"`       | Browser tab / login page title.                                                                                                                                                                                                                                       |
 | `logo`              | `{ src, ... }`                                                              | —                     | CMS logo, forwarded as `logo`.                                                                                                                                                                                                                                        |
 | `backendName`       | `string`                                                                    | `"github"`            | Git backend name.                                                                                                                                                                                                                                                     |
-| `sveltiaVersion`    | `string`                                                                    | `"0.270.0"`           | Sveltia version loaded from unpkg, **pinned** for reproducibility (previously `"latest"`). Override only to upgrade deliberately.                                                                                                                                     |
+| `sveltiaVersion`    | `string`                                                                    | `"5.26.0"`            | Sveltia version loaded from unpkg, **pinned** for reproducibility (previously `"latest"`). Override only to upgrade deliberately.                                                                                                                                     |
 | `extraConfig`       | `object`                                                                    | —                     | Escape hatch, shallowly merged into the generated config. Colliding keys override the generated value and emit one warning per key.                                                                                                                                   |
 | `platform`          | `"cloudflare" \| "workers" \| "edgeone" \| "vercel" \| "netlify" \| "deno"` | auto-detected         | Deployment platform of the OAuth proxy. Only affects the deployment hint printed after `astro build`; the artifact is created by `astro-sveltia-pages init`, which detects the platform when `--platform` is omitted (see [Platform detection](#platform-detection)). |
 | `singletons`        | `unknown[]`                                                                 | —                     | Singleton files, forwarded as `singletons`.                                                                                                                                                                                                                           |
@@ -154,6 +154,7 @@ All configuration lives in the `sveltia({ ... })` options object. The integratio
 
 - Since Sveltia v0.105.0 the Markdown widget's preview sanitization (`sanitize_preview`) defaults to `true` to defend against XSS. If you relied on rendering raw HTML in previews, set `sanitize_preview: false` on the field.
 - Sveltia deprecated collection-level `slug_length` (use the global `slug: { maxlength }`) and the top-level `logo_url` key (use `logo: { src }` — the `logoUrl` option here is already forwarded to the new key).
+- **Sveltia 5.0 removed** the deprecated `save_all_locales`, `omit_default_locale_from_filename`, `multiple_folders_i18n_root`, `automatic_deployments`, `yaml_quote`, collection `slug_length` and `{{fields._slug}}` options — a config still using them fails to load. Use `initial_locales`, `omit_default_locale_from_file_path`, `multiple_root_folders`, `skip_ci`, `output.yaml.quote`, global `slug.maxlength` and `slug: { editable: true }` respectively. This package's default `sveltiaVersion` is `5.26.0`; if you keep an older CMS version via `sveltiaVersion`, those older options still work there.
 
 ### Authentication (GitHub OAuth)
 
@@ -659,7 +660,7 @@ Every multi-language deployment built with this package generates the same `conf
 | Global i18n      | `i18n.structure: multiple_folders`, `i18n.locales: [en, …]`, `i18n.default_locale: en`                                 | `i18n`                        |
 | Locale switcher  | Sveltia's locale switcher; every locale — **including the default locale** — is saved to `{folder}/{locale}/{slug}.md` | Sveltia (runtime)             |
 | Field-level i18n | `i18n: duplicate` copies a shared field to every locale; `i18n: true` marks a translatable field                       | Field definitions             |
-| Save behaviour   | Collection `i18n.save_all_locales: false`: saving writes only the locale being edited                                  | Collection `i18n`             |
+| Save behaviour   | Collection `i18n.initial_locales: [en]`: saving writes only the locale being edited                                    | Collection `i18n`             |
 | Media            | Global and per-collection `media_folder` / `public_folder`                                                             | `mediaFolder`, `publicFolder` |
 
 The options that produce it:
@@ -680,7 +681,7 @@ sveltia({
             folder: "src/content/products", // en/, es/ and ar/ each hold the same slugs
             media_folder: "../../public/images/products",
             public_folder: "/images/products",
-            i18n: { save_all_locales: false },
+            i18n: { initial_locales: ["en"] },
             fields: [
                 { name: "title", widget: "string", i18n: true }, // translated
                 { name: "slug", widget: "string", i18n: "duplicate" }, // shared
@@ -691,7 +692,7 @@ sveltia({
 });
 ```
 
-Every build logs the generated layout as `CMS structure: collections: products (src/content/products, save_all_locales: false); i18n: multiple_folders [en, es, ar], default_locale: en; media: public/images -> /images`, so the structure can be checked without opening `config.yml`.
+Every build logs the generated layout as `CMS structure: collections: products (src/content/products, initial_locales: [en]); i18n: multiple_folders [en, es, ar], default_locale: en; media: public/images -> /images`, so the structure can be checked without opening `config.yml`.
 
 **Notes:**
 
@@ -713,9 +714,12 @@ Once the CMS edits only the English source (see the Sveltia settings below), you
             classic YAML configs such as `public/admin/config.yml` (unquoted
             `locales: [en, fr]` works too), and since 0.4.7 an inline
             `sveltia({...})` in `astro.config.{mjs,js,mts,ts}` — including renamed
-            default imports. A variable argument such as `sveltia(options)` cannot
-            be resolved statically: the command fails with a hint to use
-            `--config <path>` instead of guessing. It reads
+            default imports. When the integration is configured in a separate
+            module (`sveltia(options)` with `options` imported from a relative
+            path), `init:i18n` follows that import and gives it priority over
+            generic `config.yml` / `public/admin/config.yml` files. An argument
+            whose source cannot be resolved statically still fails with a hint
+            to use `--config <path>` instead of guessing. It reads
             `i18n.default_locale`, `i18n.locales` and `i18n.structure`, fills the
             template placeholders, and writes three files. Since 0.4.0 it **no longer
             parses collections** — each Markdown file decides for itself:
@@ -819,8 +823,23 @@ the name is shown without an account link.
 2.  Add the GitHub repository secret
     (**Settings → Secrets and variables → Actions → New repository secret**):
 
+    - `BAIDU_TRANSLATE_APPID` / `BAIDU_TRANSLATE_SECRET` — Baidu General
+      Translation API credentials from <https://fanyi-api.baidu.com>.
+      **0.6.8: Baidu is preferred** for the 28 common languages available to all
+      accounts (no LLM tokens, lower cost, fixed per-request byte limit). The
+      workflow splits target locales in `Split target languages by engine`, sends
+      Baidu-supported ones through `Translate with Baidu API` (frontmatter keys,
+      code fences, links and inline code are protected with opaque tokens;
+      incremental cache lives in `i18n-translations/baidu-<lang>.json`), and
+      delegates unsupported locales — plus any language Baidu rejects at runtime
+      (`58001`, auth/quota errors) — to DeepSeek via the retry path.
+      `env.TRANSLATION_ENGINE: "deepseek"` forces the 0.6.7 behavior;
+      `env.BAIDU_LANGS` (e.g. `"tr=tur,uk=ukr"`) lets enterprise accounts add
+      Baidu's 200+ languages; `BAIDU_MAX_BYTES` / `BAIDU_REQUEST_INTERVAL_MS`
+      tune chunk size and rate limiting.
     - `DEEPSEEK_API_KEY` — a DeepSeek API key (`sk-…`) from
-      <https://platform.deepseek.com>. The workflow calls DeepSeek's OpenAI-compatible
+      <https://platform.deepseek.com>, required for locales Baidu does not
+      support and for DeepSeek fallback. The workflow calls DeepSeek's OpenAI-compatible
       endpoint `env.OPENAI_API_BASE` (`https://api.deepseek.com`) with the model in
       `env.TRANSLATION_MODEL` (default `deepseek-flash`; the old
       `deepseek-v4-flash` name has been retired). The translate step injects the

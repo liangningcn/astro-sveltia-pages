@@ -62,7 +62,9 @@ if (mode === "preflight") {
         appendFileSync(process.env.GITHUB_OUTPUT, `published=${exists}\n`);
     }
 } else {
-    const deadline = Date.now() + 300_000;
+    // npm's publish-time malware scanning (introduced 2026-07) delays
+    // availability by ~5 minutes, up to 15+ at peak; verify must outwait it.
+    const deadline = Date.now() + 600_000;
     let lastError;
     while (Date.now() < deadline) {
         try {

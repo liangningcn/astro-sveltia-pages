@@ -1,4 +1,4 @@
-# astro-sveltia-pages i18n template v0.6.7
+# astro-sveltia-pages i18n template v0.7.0
 # .github/workflows/i18n-translate.yml
 #
 # 来源: astro-sveltia-pages —— i18n 自动翻译工作流模板。
@@ -10,7 +10,10 @@
 #    实际安装的包版本比对，不一致立即失败并给出修复命令；不再只依赖本地
 #    `astro dev` / `astro build` 的告警（CMS 直接 push 的用户根本看不到它）。
 #
-# 方案: 复用 pelikhan/action-continuous-translation@v0.2.11 作为翻译引擎（DeepSeek 驱动）。
+# 方案: 百度翻译 API 优先，DeepSeek 兜底。
+#   0.6.8 起：常见 28 种语种直接调用百度通用翻译 API（成本低、速度快、不消耗 token），
+#   百度不支持的语种或账号未开通的语种自动回退到 pelikhan/action-continuous-translation@v0.2.11
+#   （DeepSeek 驱动，保留 remark AST / 增量缓存 / 失败重试）。
 #
 # 目标: 由【每篇 EN md 的 frontmatter 开关】决定是否自动翻译，与集合无关。
 #       CMS 后台编辑产品 / 博客 / 任何语言版本都不会误触发；只有 EN 文件里
@@ -69,9 +72,13 @@
 # ───────────────────────────────────────────────────────────────────
 #
 # ── API 凭证（仓库 Settings → Secrets and variables → Actions → New repository secret）──
-#   默认走 DeepSeek（OpenAI 兼容端点）：
-#     • DEEPSEEK_API_KEY —— DeepSeek API Key（sk- 开头）。
+#   0.6.8 起优先用百度翻译，DeepSeek 作兜底：
+#     • BAIDU_TRANSLATE_APPID / BAIDU_TRANSLATE_SECRET —— 百度翻译开放平台的 APPID 与密钥。
+#        申请：fanyi-api.baidu.com → 开发者信息 → 开通「通用翻译 API」（个人认证即支持 28 常见语种）。
+#     • DEEPSEEK_API_KEY —— DeepSeek API Key（sk- 开头），用于百度不支持的语种与失败兜底。
 #        申请：platform.deepseek.com → API Keys → Create new API key，复制后立即保存（只显示一次）。
+#     • 只配了 DEEPSEEK_API_KEY 时行为与 0.6.7 完全一致；只配了百度凭证时，百度不支持的语种
+#       会在日志中明确提示并跳过（配齐两者即可自动兜底）。
 #     • 模型在 env.TRANSLATION_MODEL 里配置（默认 deepseek-flash，0.3.4 的旧 flash 别名已退役）。
 #
 #   ⚠️ 0.4.1 修复（重要）：pelikhan@v0.2.11 的 `openai_api_key` / `openai_api_base` /
@@ -169,7 +176,7 @@ env:
     CONFIG_FILE: "example/astro.config.mjs"
     # 生成本文件的模板版本（由 init:i18n 填入）。detect 阶段会与 lockfile /
     # package.json 里实际安装的包版本比对，不一致即终止，避免继续跑旧快照。
-    TEMPLATE_VERSION: "0.6.7"
+    TEMPLATE_VERSION: "0.7.0"
     # 暂存目录：必须是【非隐藏】目录且路径中不含两位语言码目录段。
     # pelikhan/action-continuous-translation 会过滤含 /xx/ 语言目录的文件，
     # 而 GenAIScript 的 glob 默认忽略以点开头的隐藏目录（0.3.4 的隐藏暂存目录因此失效）。
@@ -177,6 +184,18 @@ env:
     # translations_dir 只放 usage.jsonl 与 <lang>.json 增量缓存；
     # 真正的译文由 filename_template 写到源文件同目录，故也落在 STAGING_DIR 内。
     TRANSLATIONS_DIR: "i18n-translations"
+    # 翻译引擎：baidu-first（默认，优先百度、不支持的语种走 DeepSeek）；
+    # deepseek（强制全部走 DeepSeek，与 0.6.7 行为一致）。
+    TRANSLATION_ENGINE: "baidu-first"
+    # 百度通用翻译 API（仅常见 28 语种对个人认证开放，企业尊享版支持 200+）。
+    BAIDU_API_BASE: "https://fanyi-api.baidu.com/api/trans/vip/translate"
+    # 企业尊享版可在此追加额外语种映射，格式 `locale=baiduCode`，逗号分隔，
+    # 例如 "tr=tur,uk=ukr"；留空则只启用全部账号可用的 28 个常见语种。
+    BAIDU_LANGS: ""
+    # 百度单次请求字节上限（官方 6000，留余量）与请求间隔（未认证 1 QPS 默认 1200ms；
+    # 个人/企业认证后可降到 150ms）。按目标语言串行调用，避免触发 54003 频控。
+    BAIDU_MAX_BYTES: "4500"
+    BAIDU_REQUEST_INTERVAL_MS: "1200"
     # 翻译模型（OpenAI 兼容 id = openai:<model>）。DeepSeek 更新模型名时只改这里，
     # 预检步骤会把它与 /models 返回的可用模型列表核对。
     TRANSLATION_MODEL: "deepseek-flash"
@@ -463,6 +482,22 @@ jobs:
                       return null;
                   }
                   /**
+                   * Isolates the `i18n: {...}` object that actually declares `locales: [...]`.
+                   * A standalone options file may also contain collection-level `i18n: {...}`
+                   * objects (with `initial_locales` but no global `locales`), so the first
+                   * `i18n:` block is not necessarily the right one. Falls back to the whole text
+                   * for YAML configs, where `i18n:` has no `{...}` body.
+                   */
+                  function extractI18nScope(text) {
+                      for (const match of text.matchAll(/(?<![\w])i18n\s*:\s*\{/g)) {
+                          const block = balancedObject(text, match.index + match[0].length - 1);
+                          if (block && extractLocalesBlock(block)) {
+                              return block;
+                          }
+                      }
+                      return text;
+                  }
+                  /**
                    * Isolates the inline `sveltia({...})` options object. Anything that cannot be
                    * resolved statically (a variable argument, spread, conditional) is reported
                    * rather than guessed — a wrong target-language list silently produces zero
@@ -494,6 +529,82 @@ jobs:
                       }
                       return { status: "not-found", block: "" };
                   }
+                  /**
+                   * When `astro.config.*` passes an imported options object to the integration
+                   * (`sveltia(options)` / `sveltiaPages(sveltiaOptions)`), return the identifier
+                   * and the module specifier it came from. Inline calls and non-imported
+                   * arguments return null.
+                   */
+                  function extractIntegrationOptionsImport(text) {
+                      const clean = stripConfigComments(text);
+                      if (extractInlineSveltiaBlock(clean).status !== "variable-reference") {
+                          return null;
+                      }
+                      const names = integrationNames(clean)
+                          .map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+                          .join("|");
+                      const call = new RegExp(`(?<![\\w$.])(${names})\\s*\\(\\s*([A-Za-z_$][\\w$]*)\\s*\\)`, "g");
+                      for (const match of clean.matchAll(call)) {
+                          const variable = match[2];
+                          const importRe = new RegExp(`import\\s+(?:\\{[^}]*\\b${variable}\\b[^}]*\\}|${variable})\\s+from\\s*["']([^"']+)["']`, "g");
+                          const imported = importRe.exec(clean);
+                          if (imported) {
+                              return { variable, specifier: imported[1] };
+                          }
+                      }
+                      return null;
+                  }
+                  function normalizeModulePath(basePath, specifier) {
+                      const segments = (basePath ? basePath.split("/").slice(0, -1) : []).concat(specifier.split("/"));
+                      const normalized = [];
+                      for (const segment of segments) {
+                          if (!segment || segment === ".") {
+                              continue;
+                          }
+                          if (segment === "..") {
+                              normalized.pop();
+                              continue;
+                          }
+                          normalized.push(segment);
+                      }
+                      return normalized.join("/");
+                  }
+                  /**
+                   * Follows a relative options import from an Astro config to the first existing
+                   * file, matching Node/TS extension resolution. `existsFile` is injected so
+                   * this helper stays pure and can be shared verbatim with the CI validator:
+                   * neither the CLI nor CI should guess a config when the import cannot be read.
+                   */
+                  function resolveOptionsImport(configPath, text, existsFile) {
+                      const imported = extractIntegrationOptionsImport(text);
+                      if (!imported) {
+                          return null;
+                      }
+                      const specifier = imported.specifier.replace(/[?#].*$/, "");
+                      if (!specifier.startsWith("./") && !specifier.startsWith("../")) {
+                          return null;
+                      }
+                      const base = normalizeModulePath(configPath.replace(/\\/g, "/"), specifier);
+                      const candidates = /\.[cm]?[jt]sx?$/i.test(base)
+                          ? [base]
+                          : [
+                              ...[".mjs", ".js", ".mts", ".ts", ".cjs"].map((ext) => `${base}${ext}`),
+                              `${base}/index.mjs`,
+                              `${base}/index.js`,
+                              `${base}/index.mts`,
+                              `${base}/index.ts`,
+                          ];
+                      for (const candidate of candidates) {
+                          if (existsFile(candidate)) {
+                              return {
+                                  path: candidate,
+                                  variable: imported.variable,
+                                  specifier: imported.specifier,
+                              };
+                          }
+                      }
+                      return null;
+                  }
                   function parseFailure(error) {
                       return {
                           ok: false,
@@ -519,6 +630,7 @@ jobs:
                           }
                           scope = inline.block;
                       }
+                      scope = extractI18nScope(scope);
                       const locales = extractLocales(scope);
                       if (locales.length === 0) {
                           return parseFailure(isAstroConfig
@@ -591,9 +703,17 @@ jobs:
 
                   const src = fs.readFileSync(p, 'utf8');
                   const isAstro = /(?:^|[\\/])astro\.config\./.test(p);
-                  const result = parseI18nConfig(src, isAstro);
+                  let effectivePath = p;
+                  let result = parseI18nConfig(src, isAstro);
+                  if (!result.ok && isAstro && result.error.includes('变量引用')) {
+                    const imported = resolveOptionsImport(p, src, (rel) => fs.existsSync(rel));
+                    if (imported) {
+                      effectivePath = imported.path;
+                      result = parseI18nConfig(fs.readFileSync(effectivePath, 'utf8'), false);
+                    }
+                  }
                   if (!result.ok) {
-                    console.error('❌ ' + describeParseError(result, p));
+                    console.error('❌ ' + describeParseError(result, effectivePath));
                     process.exit(1);
                   }
                   const override = parseLocaleList(process.env.LANGS_OVERRIDE || '');
@@ -746,10 +866,593 @@ jobs:
                   restore-keys: |
                       i18n-${{ runner.os }}-${{ matrix.i }}-
 
+            # (0.6.8) 按语种拆分引擎：百度支持的常见语种走百度 API，其余走 DeepSeek。
+            # 共享 src/baidu-translate.ts 的映射表，避免两边语种清单漂移。
+            - name: Split target languages by engine
+              id: langs
+              env:
+                  BAIDU_LANGS: ${{ env.BAIDU_LANGS }}
+                  TARGET_LANGS: ${{ env.TARGET_LANGS }}
+                  TRANSLATION_ENGINE: ${{ env.TRANSLATION_ENGINE }}
+                  BAIDU_APPID: ${{ secrets.BAIDU_TRANSLATE_APPID }}
+                  BAIDU_SECRET: ${{ secrets.BAIDU_TRANSLATE_SECRET }}
+              run: |
+                  node <<'NODE'
+                  const fs = require('node:fs');
+                  // BEGIN GENERATED BAIDU TRANSLATOR
+                  "use strict";
+                  /**
+                   * Baidu Translate API support for the generated `i18n-translate.yml` workflow.
+                   *
+                   * This module is dependency-free and side-effect free: `scripts/build-templates.mjs`
+                   * transpiles it to plain JS and injects it into the workflow's "Translate with
+                   * Baidu API" step (between BAIDU_TRANSLATOR markers), so the CLI and CI share
+                   * one implementation. All I/O (fetch, MD5, logging, sleep, outputs) is injected
+                   * through {@link BaiduDeps} for straightforward unit testing.
+                   *
+                   * Baidu is used first for the 28 common languages available to every account.
+                   * Unsupported locales — and languages Baidu rejects at runtime (58001) or
+                   * cannot authenticate/quota (52003/54004/...) — are left to DeepSeek via the
+                   * workflow's existing pelikhan/GenAIScript steps.
+                   */
+                  Object.defineProperty(exports, "__esModule", { value: true });
+                  exports.PROTECTED_FRONTMATTER_KEYS = exports.BAIDU_LOCALE_TO_CODE = void 0;
+                  exports.parseExtraBaiduCodes = parseExtraBaiduCodes;
+                  exports.resolveBaiduCode = resolveBaiduCode;
+                  exports.splitLanguagesByEngine = splitLanguagesByEngine;
+                  exports.buildBaiduParams = buildBaiduParams;
+                  exports.segmentMarkdown = segmentMarkdown;
+                  exports.batchQueries = batchQueries;
+                  exports.restoreTranslatedLine = restoreTranslatedLine;
+                  exports.runBaiduTranslation = runBaiduTranslation;
+                  /** Sveltia/ISO locale code → Baidu Translate common language code. */
+                  exports.BAIDU_LOCALE_TO_CODE = {
+                      en: "en",
+                      zh: "zh",
+                      "zh-cn": "zh",
+                      "zh-hans": "zh",
+                      "zh-sg": "zh",
+                      "zh-tw": "cht",
+                      "zh-hk": "cht",
+                      "zh-hant": "cht",
+                      jp: "jp",
+                      ja: "jp",
+                      ko: "kor",
+                      fr: "fra",
+                      es: "spa",
+                      th: "th",
+                      ar: "ara",
+                      ru: "ru",
+                      pt: "pt",
+                      de: "de",
+                      it: "it",
+                      el: "el",
+                      nl: "nl",
+                      pl: "pl",
+                      bg: "bul",
+                      et: "est",
+                      da: "dan",
+                      fi: "fin",
+                      cs: "cs",
+                      ro: "rom",
+                      sl: "slo",
+                      sv: "swe",
+                      hu: "hu",
+                      vi: "vie",
+                      yue: "yue",
+                      wyw: "wyw",
+                      cht: "cht",
+                  };
+                  /**
+                   * Frontmatter keys whose values are identifiers, paths, dates, flags or
+                   * taxonomy — never send them to Baidu. Everything else (title, description,
+                   * summary, seo_title, …) is translated.
+                   */
+                  exports.PROTECTED_FRONTMATTER_KEYS = new Set([
+                      "slug",
+                      "autotranslate",
+                      "translatelock",
+                      "draft",
+                      "date",
+                      "pubdate",
+                      "publishdate",
+                      "publish_date",
+                      "updateddate",
+                      "updated_date",
+                      "lastmod",
+                      "created",
+                      "modified",
+                      "image",
+                      "images",
+                      "thumbnail",
+                      "cover",
+                      "heroimage",
+                      "hero_image",
+                      "icon",
+                      "logo",
+                      "url",
+                      "link",
+                      "href",
+                      "canonical",
+                      "canonical_url",
+                      "permalink",
+                      "aliases",
+                      "id",
+                      "uuid",
+                      "uid",
+                      "lang",
+                      "locale",
+                      "locales",
+                      "layout",
+                      "template",
+                      "category",
+                      "categories",
+                      "tag",
+                      "tags",
+                      "author",
+                      "authors",
+                      "weight",
+                      "order",
+                      "priority",
+                      "featured",
+                      "status",
+                      "type",
+                      "name",
+                      "path",
+                      "file",
+                      "filename",
+                      "video",
+                      "audio",
+                      "series",
+                      "color",
+                      "size",
+                      "sku",
+                      "price",
+                      "currency",
+                      "i18n",
+                      "hide",
+                      "hidden",
+                      "noindex",
+                      "robots",
+                      "readingtime",
+                      "sitemap",
+                      "og_image",
+                      "twitter_image",
+                      "redirect",
+                      "redirect_from",
+                      "section",
+                      "group",
+                      "version",
+                      "external",
+                      "target",
+                      "rel",
+                  ]);
+                  /** Opaque token prefix for protected spans (no angle brackets, no spaces). */
+                  const TOKEN_RE = /BTX(\d+)XBT/g;
+                  const TOKEN_PREFIX = "BTX";
+                  const TOKEN_SUFFIX = "XBT";
+                  /** Error codes that mean Baidu cannot serve this language or account. */
+                  const FALLBACK_ERROR_CODES = new Set([
+                      "52003", // unauthorized user / service not enabled
+                      "54000", // missing required parameter
+                      "54001", // invalid sign
+                      "54004", // insufficient balance
+                      "58000", // invalid client IP
+                      "58001", // target language not supported
+                      "58002", // service disabled
+                      "58003", // IP banned
+                  ]);
+                  const RETRYABLE_ERROR_CODES = new Set([
+                      "52001", // timeout
+                      "52002", // system error
+                      "54003", // rate limit
+                      "54005", // long query too frequent
+                  ]);
+                  /**
+                   * Maps a Sveltia/ISO locale to a Baidu code. `extraCodes` lets enterprise
+                   * accounts opt into Baidu's 200+ language list (e.g. `tr`, `hi`, `ukr`).
+                   */
+                  /**
+                   * Parses `BAIDU_LANGS` entries. Accepts either `locale=baiduCode` (e.g.
+                   * `uk=ukr`) or a bare Baidu code whose spelling matches the locale.
+                   */
+                  function parseExtraBaiduCodes(extraCodes) {
+                      const map = {};
+                      for (const entry of extraCodes) {
+                          const parts = entry
+                              .split("=")
+                              .map((part) => part.trim().toLowerCase())
+                              .filter(Boolean);
+                          if (parts.length > 0) {
+                              map[parts[0]] = parts[1] ?? parts[0];
+                          }
+                      }
+                      return map;
+                  }
+                  function resolveBaiduCode(locale, extraCodes = []) {
+                      const key = locale.trim().toLowerCase();
+                      return exports.BAIDU_LOCALE_TO_CODE[key] ?? parseExtraBaiduCodes(extraCodes)[key] ?? null;
+                  }
+                  /** Splits target locales into Baidu-handled and DeepSeek-handled sets. */
+                  function splitLanguagesByEngine(locales, extraCodes = []) {
+                      const baiduLangs = [];
+                      const deepseekLangs = [];
+                      for (const locale of locales) {
+                          if (resolveBaiduCode(locale, extraCodes)) {
+                              baiduLangs.push(locale);
+                          }
+                          else {
+                              deepseekLangs.push(locale);
+                          }
+                      }
+                      return { baiduLangs, deepseekLangs };
+                  }
+                  /** Baidu MD5 signature: `appid + q + salt + secret` (q must NOT be URL-encoded). */
+                  function buildBaiduParams(appid, secret, q, from, to, salt, md5) {
+                      return { q, from, to, appid, salt, sign: md5(appid + q + salt + secret) };
+                  }
+                  /** Replaces inline code, HTML, URLs and images with opaque tokens. */
+                  function protectInline(text) {
+                      const tokens = [];
+                      const protectedRe = /(`[^`]*`|<!--[\s\S]*?-->|<[^>\s]+(?:\s[^>]*)?>|!\[[^\]]*\]\([^)]+\)|(?<=\]\()[^)\s]+(?:\s+"[^"]*")?(?=\))|https?:\/\/[^\s<>()]+)/g;
+                      const query = text.replace(protectedRe, (match) => {
+                          const index = tokens.push(match) - 1;
+                          return `${TOKEN_PREFIX}${index}${TOKEN_SUFFIX}`;
+                      });
+                      return { query, tokens };
+                  }
+                  function hasLetters(text) {
+                      return /[\p{L}]/u.test(text);
+                  }
+                  function looksLikeScalarValue(value) {
+                      if (!hasLetters(value)) {
+                          return false;
+                      }
+                      // YAML structures, references, tags, dates, numbers, booleans, paths.
+                      if (/^[[{|&*!>-]/.test(value) || /^(?:true|false|null|~)$/i.test(value)) {
+                          return false;
+                      }
+                      if (/^\d{4}-\d{2}-\d{2}/.test(value) || /^-?\d+(?:\.\d+)?$/.test(value)) {
+                          return false;
+                      }
+                      if (/^(?:https?:\/\/|\/|\.\.?\/)/.test(value)) {
+                          return false;
+                      }
+                      return true;
+                  }
+                  /**
+                   * Splits a Markdown document (frontmatter + body) into verbatim lines and
+                   * translatable lines with protected spans. Blank lines, code fences, HTML
+                   * blocks, tables and non-text frontmatter values are emitted verbatim.
+                   */
+                  function segmentMarkdown(source) {
+                      const lines = source.replace(/\r\n/g, "\n").split("\n");
+                      const out = [];
+                      let index = 0;
+                      // Frontmatter block at the very start (`---` or `+++`).
+                      const fence = lines[0]?.trim();
+                      if (fence === "---" || fence === "+++") {
+                          out.push({ kind: "raw", text: lines[0] });
+                          index = 1;
+                          let closed = false;
+                          while (index < lines.length) {
+                              const line = lines[index];
+                              if (line.trim() === fence) {
+                                  out.push({ kind: "raw", text: line });
+                                  index += 1;
+                                  closed = true;
+                                  break;
+                              }
+                              const match = /^(\s*)([A-Za-z0-9_-]+)(\s*:\s*)(.*)$/.exec(line);
+                              if (match && !exports.PROTECTED_FRONTMATTER_KEYS.has(match[2].toLowerCase())) {
+                                  const [, indent, key, colon, rawValue] = match;
+                                  const quoteMatch = /^(["'])([\s\S]*)\1(s*,?\s*(?:#.*)?)$/.exec(rawValue);
+                                  const quote = quoteMatch ? quoteMatch[1] : "";
+                                  const value = quoteMatch ? quoteMatch[2] : rawValue;
+                                  const trailing = quoteMatch ? quoteMatch[3] : "";
+                                  if (looksLikeScalarValue(value)) {
+                                      const { query, tokens } = protectInline(value);
+                                      out.push({
+                                          kind: "translate",
+                                          query,
+                                          tokens,
+                                          prefix: `${indent}${key}${colon}${quote}`,
+                                          suffix: `${quote}${trailing}`,
+                                      });
+                                      index += 1;
+                                      continue;
+                                  }
+                              }
+                              out.push({ kind: "raw", text: line });
+                              index += 1;
+                          }
+                          if (!closed) {
+                              // Unterminated frontmatter: leave the rest untouched.
+                              return { lines: out };
+                          }
+                      }
+                      let inFence = false;
+                      let fenceMarker = "";
+                      for (; index < lines.length; index += 1) {
+                          const line = lines[index];
+                          const fenceMatch = /^\s*(`{3,}|~{3,})/.exec(line);
+                          if (fenceMatch) {
+                              if (!inFence) {
+                                  inFence = true;
+                                  fenceMarker = fenceMatch[1][0];
+                              }
+                              else if (fenceMatch[1][0] === fenceMarker) {
+                                  inFence = false;
+                                  fenceMarker = "";
+                              }
+                              out.push({ kind: "raw", text: line });
+                              continue;
+                          }
+                          if (inFence || !line.trim()) {
+                              out.push({ kind: "raw", text: line });
+                              continue;
+                          }
+                          // Pure HTML/comments, table separators, standalone images.
+                          if (/^\s*(?:<!--|<\/?[A-Za-z][^>]*>|\|[\s:|-]+\|?\s*)$/.test(line) ||
+                              /^\s*!\[[^\]]*\]\([^)]+\)\s*$/.test(line)) {
+                              out.push({ kind: "raw", text: line });
+                              continue;
+                          }
+                          // Preserve Markdown structural prefixes outside the translated text.
+                          const prefixMatch = /^(\s*(?:#{1,6}\s+|[-*+]\s+|\d+[.)]\s+|>\s*))/.exec(line);
+                          const prefix = prefixMatch ? prefixMatch[1] : "";
+                          const body = line.slice(prefix.length);
+                          if (!hasLetters(body)) {
+                              out.push({ kind: "raw", text: line });
+                              continue;
+                          }
+                          const { query, tokens } = protectInline(body);
+                          if (!hasLetters(query)) {
+                              out.push({ kind: "raw", text: line });
+                              continue;
+                          }
+                          out.push({ kind: "translate", query, tokens, prefix, suffix: "" });
+                      }
+                      return { lines: out };
+                  }
+                  /** Groups query lines into batches within `maxBytes` UTF-8 bytes. */
+                  function batchQueries(items, maxBytes) {
+                      const batches = [];
+                      let current = [];
+                      let bytes = 0;
+                      for (const item of items) {
+                          const itemBytes = Buffer.byteLength(item, "utf-8");
+                          if (itemBytes > maxBytes) {
+                              throw new Error(`A single translation line is ${itemBytes} bytes, exceeding BAIDU_MAX_BYTES=${maxBytes}.`);
+                          }
+                          const addedBytes = itemBytes + (current.length ? 1 : 0);
+                          if (current.length > 0 && bytes + addedBytes > maxBytes) {
+                              batches.push(current);
+                              current = [];
+                              bytes = 0;
+                          }
+                          current.push(item);
+                          bytes += itemBytes + (current.length > 1 ? 1 : 0);
+                      }
+                      if (current.length > 0) {
+                          batches.push(current);
+                      }
+                      return batches;
+                  }
+                  /** Restores protected spans and checks that no token was lost or duplicated. */
+                  function restoreTranslatedLine(translated, tokens, prefix, suffix) {
+                      const found = new Set();
+                      let valid = true;
+                      const restored = translated.replace(TOKEN_RE, (match, rawIndex) => {
+                          const index = Number(rawIndex);
+                          if (index >= tokens.length || found.has(index)) {
+                              valid = false;
+                              return match;
+                          }
+                          found.add(index);
+                          return tokens[index];
+                      });
+                      if (!valid || found.size !== tokens.length) {
+                          return null;
+                      }
+                      return `${prefix}${restored}${suffix}`;
+                  }
+                  /**
+                   * Runs Baidu translation across all staged EN files for the given locales.
+                   * Languages that Baidu rejects are collected in `fallbackLangs` so the
+                   * workflow can hand them to DeepSeek without losing any translation.
+                   */
+                  async function runBaiduTranslation(opts, deps) {
+                      const { fs, path } = opts;
+                      const result = {
+                          produced: [],
+                          fallbackLangs: [],
+                          apiCalls: 0,
+                          cachedLines: 0,
+                      };
+                      fs.mkdirSync(opts.translationsDir, { recursive: true });
+                      const documents = opts.files.map((file) => {
+                          const source = fs.readFileSync(file, "utf-8");
+                          return {
+                              file,
+                              plan: segmentMarkdown(source),
+                              outBase: file.replace(/\.md$/, ""),
+                          };
+                      });
+                      for (const lang of opts.langs) {
+                          const code = resolveBaiduCode(lang, opts.extraCodes);
+                          if (!code) {
+                              result.fallbackLangs.push(lang);
+                              continue;
+                          }
+                          const cachePath = path.join(opts.translationsDir, `baidu-${lang.toLowerCase()}.json`);
+                          const cache = fs.existsSync(cachePath)
+                              ? JSON.parse(fs.readFileSync(cachePath, "utf-8"))
+                              : {};
+                          let failed = false;
+                          const failLanguage = (reason) => {
+                              deps.log(`::warning::百度翻译放弃 ${lang}（${code}）：${reason}；回退 DeepSeek。`);
+                              result.fallbackLangs.push(lang);
+                              failed = true;
+                          };
+                          const translateBatch = async (batch) => {
+                              const q = batch.join("\n");
+                              for (let attempt = 0; attempt < 4; attempt += 1) {
+                                  const salt = String(Date.now() + attempt * 1000 + Math.floor(Math.random() * 1e6));
+                                  const params = buildBaiduParams(opts.appid, opts.secret, q, opts.sourceLocale === "zh" ? "zh" : "auto", code, salt, deps.md5);
+                                  const body = new URLSearchParams(params).toString();
+                                  let payload;
+                                  try {
+                                      const response = await deps.fetch(opts.apiBase, {
+                                          method: "POST",
+                                          headers: {
+                                              "Content-Type": "application/x-www-form-urlencoded",
+                                          },
+                                          body,
+                                      });
+                                      result.apiCalls += 1;
+                                      payload = await response.json();
+                                  }
+                                  catch (error) {
+                                      if (attempt === 3) {
+                                          failLanguage(`网络请求失败：${String(error)}`);
+                                          return null;
+                                      }
+                                      await deps.sleep(1000 * (attempt + 1));
+                                      continue;
+                                  }
+                                  const data = payload;
+                                  if (data.error_code) {
+                                      const code = String(data.error_code);
+                                      if (RETRYABLE_ERROR_CODES.has(code) && attempt < 3) {
+                                          deps.log(`百度翻译 ${lang} 返回 ${code}（${data.error_msg ?? ""}），${attempt + 1}s 后重试。`);
+                                          await deps.sleep(1000 * (attempt + 1));
+                                          continue;
+                                      }
+                                      const category = FALLBACK_ERROR_CODES.has(code)
+                                          ? "百度服务不可用"
+                                          : "未知错误";
+                                      failLanguage(`error_code ${code}（${category}：${data.error_msg ?? "无详情"}）`);
+                                      return null;
+                                  }
+                                  const results = data.trans_result;
+                                  if (!Array.isArray(results) || results.length !== batch.length) {
+                                      failLanguage(`trans_result 长度 ${results?.length ?? 0} 与请求行数 ${batch.length} 不一致`);
+                                      return null;
+                                  }
+                                  return results.map((item) => item.dst);
+                              }
+                              failLanguage("重试后仍未成功");
+                              return null;
+                          };
+                          for (const doc of documents) {
+                              if (failed) {
+                                  break;
+                              }
+                              const target = `${doc.outBase}.${lang.toLowerCase()}.md`;
+                              if (opts.overwriteMode === "missing" && fs.existsSync(target)) {
+                                  deps.log(`跳过已存在译文（OVERWRITE_MODE=missing）：${target}`);
+                                  continue;
+                              }
+                              const outLines = [];
+                              const uncached = [];
+                              doc.plan.lines.forEach((line, lineIndex) => {
+                                  if (line.kind === "raw") {
+                                      outLines.push(line.text);
+                                      return;
+                                  }
+                                  const hit = cache[line.query];
+                                  if (typeof hit === "string") {
+                                      const restored = restoreTranslatedLine(hit, line.tokens, line.prefix, line.suffix);
+                                      if (restored === null) {
+                                          outLines.push(line.query);
+                                          return;
+                                      }
+                                      result.cachedLines += 1;
+                                      outLines.push(restored);
+                                      return;
+                                  }
+                                  outLines.push("");
+                                  uncached.push({ index: lineIndex, query: line.query });
+                              });
+                              if (uncached.length > 0) {
+                                  let batches;
+                                  try {
+                                      batches = batchQueries(uncached.map((item) => item.query), opts.maxBytes);
+                                  }
+                                  catch (error) {
+                                      failLanguage(String(error));
+                                      break;
+                                  }
+                                  let cursor = 0;
+                                  for (const batch of batches) {
+                                      const translated = await translateBatch(batch);
+                                      if (translated === null) {
+                                          break;
+                                      }
+                                      batch.forEach((query, offset) => {
+                                          const item = uncached[cursor + offset];
+                                          cache[query] = translated[offset];
+                                          const line = doc.plan.lines[item.index];
+                                          if (line.kind !== "translate") {
+                                              return;
+                                          }
+                                          const restored = restoreTranslatedLine(translated[offset], line.tokens, line.prefix, line.suffix);
+                                          if (restored === null) {
+                                              failLanguage("译文中的占位标记丢失或损坏");
+                                              return;
+                                          }
+                                          outLines[item.index] = restored;
+                                      });
+                                      cursor += batch.length;
+                                      if (failed) {
+                                          break;
+                                      }
+                                      if (opts.intervalMs > 0) {
+                                          await deps.sleep(opts.intervalMs);
+                                      }
+                                  }
+                              }
+                              if (failed) {
+                                  break;
+                              }
+                              fs.writeFileSync(target, outLines.join("\n"), "utf-8");
+                              result.produced.push(target);
+                          }
+                          if (!failed) {
+                              fs.writeFileSync(cachePath, JSON.stringify(cache, null, 2), "utf-8");
+                              deps.log(`✅ 百度翻译完成 ${lang}（${code}）：${documents.length} 个文件。`);
+                          }
+                      }
+                      return result;
+                  }
+                  // END GENERATED BAIDU TRANSLATOR
+                  const extra = (process.env.BAIDU_LANGS || '')
+                    .split(',').map(s => s.trim()).filter(Boolean);
+                  const target = (process.env.TARGET_LANGS || '')
+                    .split(',').map(s => s.trim()).filter(Boolean);
+                  const baiduReady = (process.env.BAIDU_APPID || '') !== ''
+                    && (process.env.BAIDU_SECRET || '') !== '';
+                  const forceDeepSeek = process.env.TRANSLATION_ENGINE === 'deepseek'
+                    || !baiduReady;
+                  const split = forceDeepSeek
+                    ? { baiduLangs: [], deepseekLangs: target }
+                    : splitLanguagesByEngine(target, extra);
+                  const out = process.env.GITHUB_OUTPUT;
+                  fs.appendFileSync(out, `baidu_langs=${split.baiduLangs.join(',')}\n`);
+                  fs.appendFileSync(out, `deepseek_langs=${split.deepseekLangs.join(',')}\n`);
+                  console.log('百度翻译语种: ' + (split.baiduLangs.join(',') || '（无）'));
+                  console.log('DeepSeek 兜底语种: ' + (split.deepseekLangs.join(',') || '（无）'));
+                  if (!baiduReady && process.env.TRANSLATION_ENGINE !== 'deepseek') {
+                    console.log('::notice::未配置 BAIDU_TRANSLATE_APPID / BAIDU_TRANSLATE_SECRET，全部语种走 DeepSeek。');
+                  }
+                  NODE
+
             # (修复 0.4.1) 凭证预检：上游在 provider 解析失败时会静默回退到
             # github:openai/gpt-4o，15 个语言逐一报认证错误后仍 exit 0，
             # 只有 Verify 步骤才发现 0 篇译文。这里在启动翻译前就暴露 Key / 模型名问题。
             - name: Preflight translation credentials
+              if: steps.langs.outputs.deepseek_langs != '' || steps.baidu.outputs.fallback_langs != ''
               env:
                   OPENAI_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
                   OPENAI_API_BASE: ${{ env.OPENAI_API_BASE }}
@@ -843,6 +1546,619 @@ jobs:
                   fi
                   echo "暂存完成: $STAGE_FILES"
 
+            # (0.6.8) 百度翻译优先：只处理百度支持的语种；不支持 / 鉴权 / 限流失败的
+            # 语种写入 fallback_langs，由后续 Verify + Retry missing languages once
+            # 交给 DeepSeek 兜底。增量缓存在 i18n-translations/baidu-<lang>.json，
+            # 与 pelikhan 的 <lang>.json 分开存放，避免格式冲突。
+            - name: Translate with Baidu API
+              id: baidu
+              if: steps.langs.outputs.baidu_langs != ''
+              env:
+                  BAIDU_APPID: ${{ secrets.BAIDU_TRANSLATE_APPID }}
+                  BAIDU_SECRET: ${{ secrets.BAIDU_TRANSLATE_SECRET }}
+                  BAIDU_API_BASE: ${{ env.BAIDU_API_BASE }}
+                  BAIDU_LANGS: ${{ env.BAIDU_LANGS }}
+                  BAIDU_MAX_BYTES: ${{ env.BAIDU_MAX_BYTES }}
+                  BAIDU_REQUEST_INTERVAL_MS: ${{ env.BAIDU_REQUEST_INTERVAL_MS }}
+                  BAIDU_LANG_LIST: ${{ steps.langs.outputs.baidu_langs }}
+                  STAGE_FILES: ${{ steps.stage.outputs.stage_files }}
+                  TRANSLATIONS_DIR: ${{ env.TRANSLATIONS_DIR }}
+                  OVERWRITE_MODE: ${{ env.OVERWRITE_MODE }}
+                  DEFAULT_LOCALE: ${{ env.DEFAULT_LOCALE }}
+              run: |
+                  node <<'NODE'
+                  const fs = require('node:fs');
+                  const path = require('node:path');
+                  const crypto = require('node:crypto');
+                  // BEGIN GENERATED BAIDU TRANSLATOR
+                  "use strict";
+                  /**
+                   * Baidu Translate API support for the generated `i18n-translate.yml` workflow.
+                   *
+                   * This module is dependency-free and side-effect free: `scripts/build-templates.mjs`
+                   * transpiles it to plain JS and injects it into the workflow's "Translate with
+                   * Baidu API" step (between BAIDU_TRANSLATOR markers), so the CLI and CI share
+                   * one implementation. All I/O (fetch, MD5, logging, sleep, outputs) is injected
+                   * through {@link BaiduDeps} for straightforward unit testing.
+                   *
+                   * Baidu is used first for the 28 common languages available to every account.
+                   * Unsupported locales — and languages Baidu rejects at runtime (58001) or
+                   * cannot authenticate/quota (52003/54004/...) — are left to DeepSeek via the
+                   * workflow's existing pelikhan/GenAIScript steps.
+                   */
+                  Object.defineProperty(exports, "__esModule", { value: true });
+                  exports.PROTECTED_FRONTMATTER_KEYS = exports.BAIDU_LOCALE_TO_CODE = void 0;
+                  exports.parseExtraBaiduCodes = parseExtraBaiduCodes;
+                  exports.resolveBaiduCode = resolveBaiduCode;
+                  exports.splitLanguagesByEngine = splitLanguagesByEngine;
+                  exports.buildBaiduParams = buildBaiduParams;
+                  exports.segmentMarkdown = segmentMarkdown;
+                  exports.batchQueries = batchQueries;
+                  exports.restoreTranslatedLine = restoreTranslatedLine;
+                  exports.runBaiduTranslation = runBaiduTranslation;
+                  /** Sveltia/ISO locale code → Baidu Translate common language code. */
+                  exports.BAIDU_LOCALE_TO_CODE = {
+                      en: "en",
+                      zh: "zh",
+                      "zh-cn": "zh",
+                      "zh-hans": "zh",
+                      "zh-sg": "zh",
+                      "zh-tw": "cht",
+                      "zh-hk": "cht",
+                      "zh-hant": "cht",
+                      jp: "jp",
+                      ja: "jp",
+                      ko: "kor",
+                      fr: "fra",
+                      es: "spa",
+                      th: "th",
+                      ar: "ara",
+                      ru: "ru",
+                      pt: "pt",
+                      de: "de",
+                      it: "it",
+                      el: "el",
+                      nl: "nl",
+                      pl: "pl",
+                      bg: "bul",
+                      et: "est",
+                      da: "dan",
+                      fi: "fin",
+                      cs: "cs",
+                      ro: "rom",
+                      sl: "slo",
+                      sv: "swe",
+                      hu: "hu",
+                      vi: "vie",
+                      yue: "yue",
+                      wyw: "wyw",
+                      cht: "cht",
+                  };
+                  /**
+                   * Frontmatter keys whose values are identifiers, paths, dates, flags or
+                   * taxonomy — never send them to Baidu. Everything else (title, description,
+                   * summary, seo_title, …) is translated.
+                   */
+                  exports.PROTECTED_FRONTMATTER_KEYS = new Set([
+                      "slug",
+                      "autotranslate",
+                      "translatelock",
+                      "draft",
+                      "date",
+                      "pubdate",
+                      "publishdate",
+                      "publish_date",
+                      "updateddate",
+                      "updated_date",
+                      "lastmod",
+                      "created",
+                      "modified",
+                      "image",
+                      "images",
+                      "thumbnail",
+                      "cover",
+                      "heroimage",
+                      "hero_image",
+                      "icon",
+                      "logo",
+                      "url",
+                      "link",
+                      "href",
+                      "canonical",
+                      "canonical_url",
+                      "permalink",
+                      "aliases",
+                      "id",
+                      "uuid",
+                      "uid",
+                      "lang",
+                      "locale",
+                      "locales",
+                      "layout",
+                      "template",
+                      "category",
+                      "categories",
+                      "tag",
+                      "tags",
+                      "author",
+                      "authors",
+                      "weight",
+                      "order",
+                      "priority",
+                      "featured",
+                      "status",
+                      "type",
+                      "name",
+                      "path",
+                      "file",
+                      "filename",
+                      "video",
+                      "audio",
+                      "series",
+                      "color",
+                      "size",
+                      "sku",
+                      "price",
+                      "currency",
+                      "i18n",
+                      "hide",
+                      "hidden",
+                      "noindex",
+                      "robots",
+                      "readingtime",
+                      "sitemap",
+                      "og_image",
+                      "twitter_image",
+                      "redirect",
+                      "redirect_from",
+                      "section",
+                      "group",
+                      "version",
+                      "external",
+                      "target",
+                      "rel",
+                  ]);
+                  /** Opaque token prefix for protected spans (no angle brackets, no spaces). */
+                  const TOKEN_RE = /BTX(\d+)XBT/g;
+                  const TOKEN_PREFIX = "BTX";
+                  const TOKEN_SUFFIX = "XBT";
+                  /** Error codes that mean Baidu cannot serve this language or account. */
+                  const FALLBACK_ERROR_CODES = new Set([
+                      "52003", // unauthorized user / service not enabled
+                      "54000", // missing required parameter
+                      "54001", // invalid sign
+                      "54004", // insufficient balance
+                      "58000", // invalid client IP
+                      "58001", // target language not supported
+                      "58002", // service disabled
+                      "58003", // IP banned
+                  ]);
+                  const RETRYABLE_ERROR_CODES = new Set([
+                      "52001", // timeout
+                      "52002", // system error
+                      "54003", // rate limit
+                      "54005", // long query too frequent
+                  ]);
+                  /**
+                   * Maps a Sveltia/ISO locale to a Baidu code. `extraCodes` lets enterprise
+                   * accounts opt into Baidu's 200+ language list (e.g. `tr`, `hi`, `ukr`).
+                   */
+                  /**
+                   * Parses `BAIDU_LANGS` entries. Accepts either `locale=baiduCode` (e.g.
+                   * `uk=ukr`) or a bare Baidu code whose spelling matches the locale.
+                   */
+                  function parseExtraBaiduCodes(extraCodes) {
+                      const map = {};
+                      for (const entry of extraCodes) {
+                          const parts = entry
+                              .split("=")
+                              .map((part) => part.trim().toLowerCase())
+                              .filter(Boolean);
+                          if (parts.length > 0) {
+                              map[parts[0]] = parts[1] ?? parts[0];
+                          }
+                      }
+                      return map;
+                  }
+                  function resolveBaiduCode(locale, extraCodes = []) {
+                      const key = locale.trim().toLowerCase();
+                      return exports.BAIDU_LOCALE_TO_CODE[key] ?? parseExtraBaiduCodes(extraCodes)[key] ?? null;
+                  }
+                  /** Splits target locales into Baidu-handled and DeepSeek-handled sets. */
+                  function splitLanguagesByEngine(locales, extraCodes = []) {
+                      const baiduLangs = [];
+                      const deepseekLangs = [];
+                      for (const locale of locales) {
+                          if (resolveBaiduCode(locale, extraCodes)) {
+                              baiduLangs.push(locale);
+                          }
+                          else {
+                              deepseekLangs.push(locale);
+                          }
+                      }
+                      return { baiduLangs, deepseekLangs };
+                  }
+                  /** Baidu MD5 signature: `appid + q + salt + secret` (q must NOT be URL-encoded). */
+                  function buildBaiduParams(appid, secret, q, from, to, salt, md5) {
+                      return {
+                          q,
+                          from,
+                          to,
+                          appid,
+                          salt,
+                          sign: md5(appid + q + salt + secret),
+                      };
+                  }
+                  /** Replaces inline code, HTML, URLs and images with opaque tokens. */
+                  function protectInline(text) {
+                      const tokens = [];
+                      const protectedRe = /(`[^`]*`|<!--[\s\S]*?-->|<[^>\s]+(?:\s[^>]*)?>|!\[[^\]]*\]\([^)]+\)|(?<=\]\()[^)\s]+(?:\s+"[^"]*")?(?=\))|https?:\/\/[^\s<>()]+)/g;
+                      const query = text.replace(protectedRe, (match) => {
+                          const index = tokens.push(match) - 1;
+                          return `${TOKEN_PREFIX}${index}${TOKEN_SUFFIX}`;
+                      });
+                      return { query, tokens };
+                  }
+                  function hasLetters(text) {
+                      return /[\p{L}]/u.test(text);
+                  }
+                  function looksLikeScalarValue(value) {
+                      if (!hasLetters(value)) {
+                          return false;
+                      }
+                      // YAML structures, references, tags, dates, numbers, booleans, paths.
+                      if (/^[\[{|&*!>-]/.test(value) || /^(?:true|false|null|~)$/i.test(value)) {
+                          return false;
+                      }
+                      if (/^\d{4}-\d{2}-\d{2}/.test(value) || /^-?\d+(?:\.\d+)?$/.test(value)) {
+                          return false;
+                      }
+                      if (/^(?:https?:\/\/|\/|\.\.?\/)/.test(value)) {
+                          return false;
+                      }
+                      return true;
+                  }
+                  /**
+                   * Splits a Markdown document (frontmatter + body) into verbatim lines and
+                   * translatable lines with protected spans. Blank lines, code fences, HTML
+                   * blocks, tables and non-text frontmatter values are emitted verbatim.
+                   */
+                  function segmentMarkdown(source) {
+                      const lines = source.replace(/\r\n/g, "\n").split("\n");
+                      const out = [];
+                      let index = 0;
+                      // Frontmatter block at the very start (`---` or `+++`).
+                      const fence = lines[0]?.trim();
+                      if (fence === "---" || fence === "+++") {
+                          out.push({ kind: "raw", text: lines[0] });
+                          index = 1;
+                          let closed = false;
+                          while (index < lines.length) {
+                              const line = lines[index];
+                              if (line.trim() === fence) {
+                                  out.push({ kind: "raw", text: line });
+                                  index += 1;
+                                  closed = true;
+                                  break;
+                              }
+                              const match = /^(\s*)([A-Za-z0-9_-]+)(\s*:\s*)(.*)$/.exec(line);
+                              if (match &&
+                                  !exports.PROTECTED_FRONTMATTER_KEYS.has(match[2].toLowerCase())) {
+                                  const [, indent, key, colon, rawValue] = match;
+                                  const quoteMatch = /^(["'])([\s\S]*)\1(s*,?\s*(?:#.*)?)$/.exec(rawValue);
+                                  const quote = quoteMatch ? quoteMatch[1] : "";
+                                  const value = quoteMatch ? quoteMatch[2] : rawValue;
+                                  const trailing = quoteMatch ? quoteMatch[3] : "";
+                                  if (looksLikeScalarValue(value)) {
+                                      const { query, tokens } = protectInline(value);
+                                      out.push({
+                                          kind: "translate",
+                                          query,
+                                          tokens,
+                                          prefix: `${indent}${key}${colon}${quote}`,
+                                          suffix: `${quote}${trailing}`,
+                                      });
+                                      index += 1;
+                                      continue;
+                                  }
+                              }
+                              out.push({ kind: "raw", text: line });
+                              index += 1;
+                          }
+                          if (!closed) {
+                              // Unterminated frontmatter: leave the rest untouched.
+                              return { lines: out };
+                          }
+                      }
+                      let inFence = false;
+                      let fenceMarker = "";
+                      for (; index < lines.length; index += 1) {
+                          const line = lines[index];
+                          const fenceMatch = /^\s*(`{3,}|~{3,})/.exec(line);
+                          if (fenceMatch) {
+                              if (!inFence) {
+                                  inFence = true;
+                                  fenceMarker = fenceMatch[1][0];
+                              }
+                              else if (fenceMatch[1][0] === fenceMarker) {
+                                  inFence = false;
+                                  fenceMarker = "";
+                              }
+                              out.push({ kind: "raw", text: line });
+                              continue;
+                          }
+                          if (inFence || !line.trim()) {
+                              out.push({ kind: "raw", text: line });
+                              continue;
+                          }
+                          // Pure HTML/comments, table separators, standalone images.
+                          if (/^\s*(?:<!--|<\/?[A-Za-z][^>]*>|\|[\s:|-]+\|?\s*)$/.test(line) ||
+                              /^\s*!\[[^\]]*\]\([^)]+\)\s*$/.test(line)) {
+                              out.push({ kind: "raw", text: line });
+                              continue;
+                          }
+                          // Preserve Markdown structural prefixes outside the translated text.
+                          const prefixMatch = /^(\s*(?:#{1,6}\s+|[-*+]\s+|\d+[.)]\s+|>\s*))/.exec(line);
+                          const prefix = prefixMatch ? prefixMatch[1] : "";
+                          const body = line.slice(prefix.length);
+                          if (!hasLetters(body)) {
+                              out.push({ kind: "raw", text: line });
+                              continue;
+                          }
+                          const { query, tokens } = protectInline(body);
+                          if (!hasLetters(query)) {
+                              out.push({ kind: "raw", text: line });
+                              continue;
+                          }
+                          out.push({
+                              kind: "translate",
+                              query,
+                              tokens,
+                              prefix,
+                              suffix: "",
+                          });
+                      }
+                      return { lines: out };
+                  }
+                  /** Groups query lines into batches within `maxBytes` UTF-8 bytes. */
+                  function batchQueries(items, maxBytes) {
+                      const batches = [];
+                      let current = [];
+                      let bytes = 0;
+                      for (const item of items) {
+                          const itemBytes = Buffer.byteLength(item, "utf-8");
+                          if (itemBytes > maxBytes) {
+                              throw new Error(`A single translation line is ${itemBytes} bytes, exceeding BAIDU_MAX_BYTES=${maxBytes}.`);
+                          }
+                          const addedBytes = itemBytes + (current.length ? 1 : 0);
+                          if (current.length > 0 && bytes + addedBytes > maxBytes) {
+                              batches.push(current);
+                              current = [];
+                              bytes = 0;
+                          }
+                          current.push(item);
+                          bytes += itemBytes + (current.length > 1 ? 1 : 0);
+                      }
+                      if (current.length > 0) {
+                          batches.push(current);
+                      }
+                      return batches;
+                  }
+                  /** Restores protected spans and checks that no token was lost or duplicated. */
+                  function restoreTranslatedLine(translated, tokens, prefix, suffix) {
+                      const found = new Set();
+                      let valid = true;
+                      const restored = translated.replace(TOKEN_RE, (match, rawIndex) => {
+                          const index = Number(rawIndex);
+                          if (index >= tokens.length || found.has(index)) {
+                              valid = false;
+                              return match;
+                          }
+                          found.add(index);
+                          return tokens[index];
+                      });
+                      if (!valid || found.size !== tokens.length) {
+                          return null;
+                      }
+                      return `${prefix}${restored}${suffix}`;
+                  }
+                  /**
+                   * Runs Baidu translation across all staged EN files for the given locales.
+                   * Languages that Baidu rejects are collected in `fallbackLangs` so the
+                   * workflow can hand them to DeepSeek without losing any translation.
+                   */
+                  async function runBaiduTranslation(opts, deps) {
+                      const { fs, path } = opts;
+                      const result = {
+                          produced: [],
+                          fallbackLangs: [],
+                          apiCalls: 0,
+                          cachedLines: 0,
+                      };
+                      fs.mkdirSync(opts.translationsDir, { recursive: true });
+                      const documents = opts.files.map((file) => {
+                          const source = fs.readFileSync(file, "utf-8");
+                          return {
+                              file,
+                              plan: segmentMarkdown(source),
+                              outBase: file.replace(/\.md$/, ""),
+                          };
+                      });
+                      for (const lang of opts.langs) {
+                          const code = resolveBaiduCode(lang, opts.extraCodes);
+                          if (!code) {
+                              result.fallbackLangs.push(lang);
+                              continue;
+                          }
+                          const cachePath = path.join(opts.translationsDir, `baidu-${lang.toLowerCase()}.json`);
+                          const cache = fs.existsSync(cachePath)
+                              ? JSON.parse(fs.readFileSync(cachePath, "utf-8"))
+                              : {};
+                          let failed = false;
+                          const failLanguage = (reason) => {
+                              deps.log(`::warning::百度翻译放弃 ${lang}（${code}）：${reason}；回退 DeepSeek。`);
+                              result.fallbackLangs.push(lang);
+                              failed = true;
+                          };
+                          const translateBatch = async (batch) => {
+                              const q = batch.join("\n");
+                              for (let attempt = 0; attempt < 4; attempt += 1) {
+                                  const salt = String(Date.now() + attempt * 1000 + Math.floor(Math.random() * 1e6));
+                                  const params = buildBaiduParams(opts.appid, opts.secret, q, opts.sourceLocale === "zh" ? "zh" : "auto", code, salt, deps.md5);
+                                  const body = new URLSearchParams(params).toString();
+                                  let payload;
+                                  try {
+                                      const response = await deps.fetch(opts.apiBase, {
+                                          method: "POST",
+                                          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+                                          body,
+                                      });
+                                      result.apiCalls += 1;
+                                      payload = await response.json();
+                                  }
+                                  catch (error) {
+                                      if (attempt === 3) {
+                                          failLanguage(`网络请求失败：${String(error)}`);
+                                          return null;
+                                      }
+                                      await deps.sleep(1000 * (attempt + 1));
+                                      continue;
+                                  }
+                                  const data = payload;
+                                  if (data.error_code) {
+                                      if (RETRYABLE_ERROR_CODES.has(String(data.error_code)) && attempt < 3) {
+                                          deps.log(`百度翻译 ${lang} 返回 ${data.error_code}（${data.error_msg ?? ""}），${attempt + 1}s 后重试。`);
+                                          await deps.sleep(1000 * (attempt + 1));
+                                          continue;
+                                      }
+                                      failLanguage(`error_code ${data.error_code}（${data.error_msg ?? "未知错误"}）`);
+                                      return null;
+                                  }
+                                  const results = data.trans_result;
+                                  if (!Array.isArray(results) || results.length !== batch.length) {
+                                      failLanguage(`trans_result 长度 ${results?.length ?? 0} 与请求行数 ${batch.length} 不一致`);
+                                      return null;
+                                  }
+                                  return results.map((item) => item.dst);
+                              }
+                              failLanguage("重试后仍未成功");
+                              return null;
+                          };
+                          for (const doc of documents) {
+                              if (failed) {
+                                  break;
+                              }
+                              const target = `${doc.outBase}.${lang.toLowerCase()}.md`;
+                              if (opts.overwriteMode === "missing" && fs.existsSync(target)) {
+                                  deps.log(`跳过已存在译文（OVERWRITE_MODE=missing）：${target}`);
+                                  continue;
+                              }
+                              const outLines = [];
+                              const uncached = [];
+                              doc.plan.lines.forEach((line, lineIndex) => {
+                                  if (line.kind === "raw") {
+                                      outLines.push(line.text);
+                                      return;
+                                  }
+                                  const hit = cache[line.query];
+                                  if (typeof hit === "string") {
+                                      const restored = restoreTranslatedLine(hit, line.tokens, line.prefix, line.suffix);
+                                      if (restored === null) {
+                                          outLines.push(line.query);
+                                          return;
+                                      }
+                                      result.cachedLines += 1;
+                                      outLines.push(restored);
+                                      return;
+                                  }
+                                  outLines.push("");
+                                  uncached.push({ index: lineIndex, query: line.query });
+                              });
+                              if (uncached.length > 0) {
+                                  let batches;
+                                  try {
+                                      batches = batchQueries(uncached.map((item) => item.query), opts.maxBytes);
+                                  }
+                                  catch (error) {
+                                      failLanguage(String(error));
+                                      break;
+                                  }
+                                  let cursor = 0;
+                                  for (const batch of batches) {
+                                      const translated = await translateBatch(batch);
+                                      if (translated === null) {
+                                          break;
+                                      }
+                                      batch.forEach((query, offset) => {
+                                          const item = uncached[cursor + offset];
+                                          cache[query] = translated[offset];
+                                          const line = doc.plan.lines[item.index];
+                                          if (line.kind !== "translate") {
+                                              return;
+                                          }
+                                          const restored = restoreTranslatedLine(translated[offset], line.tokens, line.prefix, line.suffix);
+                                          if (restored === null) {
+                                              failLanguage("译文中的占位标记丢失或损坏");
+                                              return;
+                                          }
+                                          outLines[item.index] = restored;
+                                      });
+                                      cursor += batch.length;
+                                      if (failed) {
+                                          break;
+                                      }
+                                      if (opts.intervalMs > 0) {
+                                          await deps.sleep(opts.intervalMs);
+                                      }
+                                  }
+                              }
+                              if (failed) {
+                                  break;
+                              }
+                              fs.writeFileSync(target, outLines.join("\n"), "utf-8");
+                              result.produced.push(target);
+                          }
+                          if (!failed) {
+                              fs.writeFileSync(cachePath, JSON.stringify(cache, null, 2), "utf-8");
+                              deps.log(`✅ 百度翻译完成 ${lang}（${code}）：${documents.length} 个文件。`);
+                          }
+                      }
+                      return result;
+                  }
+                  // END GENERATED BAIDU TRANSLATOR
+                  const md5 = text => crypto.createHash('md5').update(text, 'utf-8').digest('hex');
+                  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+                  runBaiduTranslation({
+                    appid: (process.env.BAIDU_APPID || '').trim(),
+                    secret: (process.env.BAIDU_SECRET || '').trim(),
+                    apiBase: process.env.BAIDU_API_BASE,
+                    files: (process.env.STAGE_FILES || '').split(';').filter(Boolean),
+                    langs: (process.env.BAIDU_LANG_LIST || '').split(',').map(s => s.trim()).filter(Boolean),
+                    extraCodes: (process.env.BAIDU_LANGS || '').split(',').map(s => s.trim()).filter(Boolean),
+                    translationsDir: process.env.TRANSLATIONS_DIR,
+                    sourceLocale: (process.env.DEFAULT_LOCALE || 'en').toLowerCase(),
+                    maxBytes: parseInt(process.env.BAIDU_MAX_BYTES || '4500', 10),
+                    intervalMs: parseInt(process.env.BAIDU_REQUEST_INTERVAL_MS || '1200', 10),
+                    overwriteMode: process.env.OVERWRITE_MODE === 'missing' ? 'missing' : 'all',
+                    fs,
+                    path,
+                  }, {
+                    fetch: (url, init) => fetch(url, init),
+                    md5,
+                    sleep,
+                    log: msg => console.log(msg),
+                  }).then(result => {
+                    if (result.fallbackLangs.length > 0) {
+                      console.log('::notice::百度翻译回退 DeepSeek 的语种: ' + result.fallbackLangs.join(','));
+                    }
+                    console.log('百度翻译统计: API 调用 ' + result.apiCalls + ' 次，缓存命中 ' + result.cachedLines + ' 行，产出 ' + result.produced.length + ' 个文件。');
+                    fs.appendFileSync(process.env.GITHUB_OUTPUT, `fallback_langs=${result.fallbackLangs.join(',')}\n`);
+                  }).catch(error => {
+                    console.error('::error::百度翻译执行失败: ' + (error && error.stack || error));
+                    process.exit(1);
+                  });
+                  NODE
+
             # (修复 0.4.2) 把「译文完整性」校验写成一份脚本供前后两次调用：
             # 第一次 soft（只报告缺失语言），重试后再 hard（按策略决定失败/部分发布）。
             # 放在 RUNNER_TEMP 而不是仓库里，避免多出一个需要提交/升级的模板文件。
@@ -922,6 +2238,7 @@ jobs:
             # 翻译：复用现成 Action（remark AST 解析，代码块/链接天然保留）。
             # 固定到 v0.2.11，避免浮动 @v0 随上游变更引入回归。
             - name: Translate chunk ${{ matrix.i }}
+              if: steps.langs.outputs.deepseek_langs != ''
               uses: pelikhan/action-continuous-translation@v0.2.11
               # (修复 0.4.1) 关键：Docker action 的 with 输入会变成 INPUT_* 变量，
               # 但容器内 GenAIScript 2.3.9 只认下面这些无前缀 / GENAISCRIPT_* 变量。
@@ -935,7 +2252,7 @@ jobs:
                   GENAISCRIPT_MODEL_VALIDATION: "openai:${{ env.TRANSLATION_MODEL }}"
               with:
                   source: en
-                  lang: ${{ env.TARGET_LANGS }}
+                  lang: ${{ steps.langs.outputs.deepseek_langs }}
                   files: ${{ steps.stage.outputs.stage_files }}
                   # 显式固定译文命名，避免上游默认值变化导致 remap 找不到文件。
                   # 默认 {{dirname}}/{{basename}}.{{lang}}{{extname}} → 与源文件同目录。
@@ -1258,6 +2575,9 @@ jobs:
                         '运行链接: ' + context.serverUrl + '/' + context.repo.owner + '/' + context.repo.repo + '/actions/runs/' + context.runId,
                         '',
                         '排查顺序：',
+                        '0. Split target languages by engine / Translate with Baidu API：百度语种拆分与 58001/54003/52003 等错误码；',
+                        '   若 BAIDU_TRANSLATE_APPID / BAIDU_TRANSLATE_SECRET 未配置，全部语种会走 DeepSeek；',
+                        '   百度不支持的语种应配置 DEEPSEEK_API_KEY 以自动兜底；企业尊享版可用 env.BAIDU_LANGS 追加语种映射。',
                         '1. translate 分片的 Preflight translation credentials：Key 是否存在、GET /models 是否 200、',
                         '   TRANSLATION_MODEL 是否在可用模型列表中；',
                         '2. Translate chunk 日志若出现 "Error connecting to translation model github:openai/gpt-4o"，',

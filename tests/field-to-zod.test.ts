@@ -737,6 +737,43 @@ describe('fieldToZod — widget: "list"', () => {
     });
 });
 
+describe('fieldToZod — widget: "seo"', () => {
+    it("accepts an object of SEO properties including custom ones", () => {
+        const s = fieldToZod({ name: "seo", widget: "seo" } as unknown as Field);
+        accepts(s, { title: "Home", description: "Welcome" });
+        accepts(s, { title: "Home", noindex: true, og_image: "/a.png" });
+        rejects(s, "not an object");
+    });
+});
+
+describe('fieldToZod — widget: "video"', () => {
+    it("accepts a string path/URL by default", () => {
+        const s = fieldToZod({ name: "clip", widget: "video" } as unknown as Field);
+        accepts(s, "/videos/intro.mp4");
+        rejects(s, 42);
+    });
+
+    it("accepts an object with src when fields are configured", () => {
+        const s = fieldToZod({
+            name: "clip",
+            widget: "video",
+            fields: ["title"],
+        } as unknown as Field);
+        accepts(s, { src: "/videos/intro.mp4", title: "Intro" });
+        rejects(s, { title: "Intro" });
+    });
+
+    it("wraps the value in an array when multiple is true", () => {
+        const s = fieldToZod({
+            name: "clips",
+            widget: "video",
+            multiple: true,
+        } as unknown as Field);
+        accepts(s, ["/videos/a.mp4", "/videos/b.mp4"]);
+        rejects(s, "/videos/a.mp4");
+    });
+});
+
 describe("fieldToZod — unknown/custom widget", () => {
     it("returns z.any() for an unknown widget name", () => {
         const s = fieldToZod({

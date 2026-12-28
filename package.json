@@ -1,6 +1,6 @@
 {
     "name": "astro-sveltia-pages",
-    "version": "0.6.7",
+    "version": "0.7.0",
     "description": "Generates /admin (index.html + config.yml) for Sveltia CMS, with Cloudflare R2 media support and a GitHub OAuth proxy for Cloudflare Pages, Cloudflare Workers, EdgeOne Pages, Vercel, Netlify and Deno Deploy (platform auto-detected).",
     "keywords": [
         "astro-integration",
@@ -59,7 +59,7 @@
         "prepare": "vp config"
     },
     "dependencies": {
-        "@sveltia/cms": "0.270.0",
+        "@sveltia/cms": "5.26.0",
         "js-yaml": "^4.3.2",
         "zod-to-ts": "^2.1.0"
     },

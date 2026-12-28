@@ -1,6 +1,6 @@
 # Compatibility matrix
 
-This matrix describes **astro-sveltia-pages 0.6.7**. The workspace baseline is Astro **7.0.0** (declared peer floor) / **7.4.x** (workspace), Sveltia CMS **0.270.0** (pinned), Node **22**, and pnpm **11.10.0**.
+This matrix describes **astro-sveltia-pages 0.7.0**. The workspace baseline is Astro **7.0.0** (declared peer floor) / **7.4.x** (workspace), Sveltia CMS **5.26.0** (pinned), Node **22**, and pnpm **11.10.0**.
 
 Status meanings:
 
@@ -37,7 +37,7 @@ Sveltia's three `i18n.structure` values interact with the loader's locale option
 | `single_file`      | one file holds all locales                | Do not pass `locale`. Use `sveltiaLoader` for folder collections; file-backed collections store a JSON array.   | Conditional                   |
 | `multiple_files`   | `content/{collection}/{slug}.{locale}.md` | One file per locale with a locale suffix; not the `folder/{locale}` shape. Use a native Astro loader if needed. | Unsupported by locale loading |
 
-Collections can opt out of global i18n with `i18n: false` or `i18n: { save_all_locales: false, initial_locales: [...] }`; see the example config. The CI translation workflow (`i18n-translate.yml`) owns the non-default locales for `multiple_folders` collections — it is dogfooded by `init:i18n --check`.
+Collections can opt out of global i18n with `i18n: false` or `i18n: { initial_locales: [...] }`; see the example config. The CI translation workflow (`i18n-translate.yml`) owns the non-default locales for `multiple_folders` collections — it is dogfooded by `init:i18n --check`.
 
 ## Content collections and formats
 
@@ -59,7 +59,7 @@ Collections can opt out of global i18n with `i18n: false` or `i18n: { save_all_l
 | ----------------------------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | `/admin/index.html` + `/admin/config.yml` | Verified | Written into the build output at build time (`dist/admin/`); the config carries a YAML schema hint.                                      |
 | Cloudflare R2 external media library      | Verified | `r2` option generates `media_libraries.cloudflare_r2`; the secret key is entered in the CMS UI, never written to disk.                   |
-| Sveltia CMS version                       | Verified | Pinned to `0.270.0` by default; override with `sveltiaVersion`. Upgrades are a reviewed change, not an automatic one.                    |
+| Sveltia CMS version                       | Verified | Pinned to `5.26.0` by default; override with `sveltiaVersion`. Upgrades are a reviewed change, not an automatic one.                     |
 | `init:i18n --check` dogfood gate          | Verified | The committed workflow/glossary/remap stamps must match `I18N_TEMPLATE_VERSION`; a version bump without regenerating templates fails CI. |
 
 ## Validation boundaries
