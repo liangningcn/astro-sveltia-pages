@@ -58,9 +58,11 @@ const _exhaustiveWidgetCoverage: Record<BuiltInFieldType, true> = {
     relation: true,
     richtext: true,
     select: true,
+    seo: true,
     string: true,
     text: true,
     uuid: true,
+    video: true,
 };
 
 // Suppress "declared but never read" — the value is only here for the type check.

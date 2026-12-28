@@ -1,6 +1,6 @@
-import type { Field, ImageField, RelationField } from "@sveltia/cms";
+import type { Field, FieldListItem, ImageField, RelationField } from "@sveltia/cms";
 
-import { getWidget, isBodyField } from "./schema.js";
+import { asFields, asVariableTypes, getWidget, isBodyField } from "./schema.js";
 import type { LooseListField, LooseObjectField } from "./schema.js";
 
 export const IMAGE_IMPORT_PREFIX = "__ASTRO_IMAGE_";
@@ -38,9 +38,14 @@ function prefixImageValue(value: unknown, field: Field): unknown {
 
 function transformRelationValue(
     value: unknown,
-    collection: string,
+    collection: string | undefined,
     isMultiple: boolean | undefined,
 ): unknown {
+    // Multi-collection relations (`collections` in Sveltia 5) store a value
+    // field string directly, with no single target collection to inject.
+    if (!collection) {
+        return value;
+    }
     if (isMultiple && Array.isArray(value)) {
         return value.map((v) =>
             typeof v === "string" && v ? { collection, id: v } : v,
@@ -54,12 +59,12 @@ function transformRelationValue(
 
 export function transformFieldValues(
     data: Record<string, unknown>,
-    fields: Field[],
+    fields: readonly FieldListItem[] | undefined,
     excludeBody: boolean,
 ): Record<string, unknown> {
     const result = { ...data };
 
-    for (const field of fields) {
+    for (const field of asFields(fields)) {
         if (excludeBody && isBodyField(field)) {
             continue;
         }
@@ -87,7 +92,7 @@ export function transformFieldValues(
             const obj = result[field.name];
             if (typeof obj === "object" && obj !== null && !Array.isArray(obj)) {
                 if (types) {
-                    const variant = types.find(
+                    const variant = asVariableTypes(types).find(
                         (t) => t.name === (obj as Record<string, unknown>)[typeKey],
                     );
                     if (variant?.fields) {
@@ -119,7 +124,7 @@ export function transformFieldValues(
                         if (typeof item !== "object" || item === null) {
                             return item;
                         }
-                        const variant = types.find(
+                        const variant = asVariableTypes(types).find(
                             (t) =>
                                 t.name === (item as Record<string, unknown>)[typeKey],
                         );

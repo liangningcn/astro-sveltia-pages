@@ -1011,7 +1011,10 @@ ${LOG_PREFIX} i18n 自动翻译已初始化（模板 ${I18N_TEMPLATE_VERSION}，
 
 下一步（必做）：
 1. 仓库 Secret（Settings → Secrets and variables → Actions → New repository secret）：
-   • DEEPSEEK_API_KEY —— DeepSeek API Key（https://platform.deepseek.com，sk- 开头）。
+   • BAIDU_TRANSLATE_APPID / BAIDU_TRANSLATE_SECRET —— 百度翻译 APPID 与密钥
+     （https://fanyi-api.baidu.com，常见 28 语种优先走百度，成本更低）。
+   • DEEPSEEK_API_KEY —— DeepSeek API Key（https://platform.deepseek.com，sk- 开头），
+     用于百度不支持的语种与失败兜底。
 2. 在 Sveltia CMS 的每个集合 fields 里加一个开关（并写进 _template.md）：
      { label: '自动翻译', name: 'autoTranslate', widget: 'boolean',
        default: false, i18n: 'duplicate' }

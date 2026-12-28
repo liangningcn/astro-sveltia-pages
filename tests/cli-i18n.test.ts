@@ -37,7 +37,7 @@ function makeTempDir(): string {
 }
 
 // A realistic Sveltia CMS config: object-form locales, one translated collection
-// (`blog`, with save_all_locales: false) and one that must be skipped (`authors`).
+// (`blog`, with initial_locales: [en]) and one that must be skipped (`authors`).
 const SVELTIA_CONFIG = `export default {
   i18n: {
     structure: 'multiple_folders',
@@ -52,7 +52,7 @@ const SVELTIA_CONFIG = `export default {
     {
       name: 'blog',
       folder: 'blog',
-      i18n: { save_all_locales: false, initial_locales: ['en'] },
+      i18n: { initial_locales: ['en'] },
     },
     {
       name: 'authors',
@@ -291,7 +291,7 @@ const ARRAY_LOCALES_CONFIG = `export default {
     {
       name: 'blog',
       folder: 'src/content/blog',
-      i18n: { save_all_locales: false, initial_locales: ['en'] },
+      i18n: { initial_locales: ['en'] },
     },
   ],
 };
@@ -320,7 +320,7 @@ describe("init:i18n — locale parsing regression (0.3.5)", () => {
             `export default {
   i18n: { structure: 'multiple_folders', default_locale: 'en', locales: ['en','fr','de','ja'] },
   collections: [
-    { name: 'blog', folder: 'src/content/blog', i18n: { save_all_locales: false, initial_locales: ['en'] } },
+    { name: 'blog', folder: 'src/content/blog', i18n: { initial_locales: ['en'] } },
   ],
 };
 `,
@@ -366,7 +366,7 @@ describe("init:i18n — locale parsing regression (0.3.5)", () => {
     ],
   },
   collections: [
-    { name: 'blog', folder: 'src/content/blog', i18n: { save_all_locales: false, initial_locales: ['en'] } },
+    { name: 'blog', folder: 'src/content/blog', i18n: { initial_locales: ['en'] } },
   ],
 };
 `,
@@ -561,7 +561,7 @@ describe("init:i18n — template version stamping & upgrade (0.3.5)", () => {
 describe("init:i18n — frontmatter opt-in (0.4.0)", () => {
     const TRICKY_CONFIG = `export const collections = [
   { name: 'products', folder: 'src/content/products', media_folder: 'public/img', public_folder: '/img' },
-  { name: 'blog', folder: 'src/content/blog', i18n: { save_all_locales: false, initial_locales: ['en'] } },
+  { name: 'blog', folder: 'src/content/blog', i18n: { initial_locales: ['en'] } },
   { name: 'terms', folder: 'src/content/terms', i18n: true },
 ];
 export default {

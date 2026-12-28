@@ -122,7 +122,7 @@ astro build
 | `appTitle`          | `string`                                                                    | `"Sveltia CMS"`        | 浏览器标签 / 登录页标题。                                                                                                                                                  |
 | `logo`              | `{ src, ... }`                                                              | —                      | CMS 徽标，转发为 `logo`。                                                                                                                                                  |
 | `backendName`       | `string`                                                                    | `"github"`             | Git 后端名称。                                                                                                                                                             |
-| `sveltiaVersion`    | `string`                                                                    | `"0.270.0"`            | 从 unpkg 加载的 Sveltia 版本，**已锁定**以保证可复现（此前为 `"latest"`）。仅在有意升级时覆盖。                                                                            |
+| `sveltiaVersion`    | `string`                                                                    | `"5.26.0"`             | 从 unpkg 加载的 Sveltia 版本，**已锁定**以保证可复现（此前为 `"latest"`）。仅在有意升级时覆盖。                                                                            |
 | `extraConfig`       | `object`                                                                    | —                      | 逃生通道，浅合并进生成的配置。与生成值冲突的键会覆盖生成值，并对每个冲突键输出一条警告。                                                                                   |
 | `platform`          | `"cloudflare" \| "workers" \| "edgeone" \| "vercel" \| "netlify" \| "deno"` | 自动判定               | OAuth 代理的部署平台。仅影响 `astro build` 结束时输出的部署提示；产物由 `astro-sveltia-pages init` 生成，省略 `--platform` 时自动判定（见[平台自动判定](#平台自动判定)）。 |
 | `singletons`        | `unknown[]`                                                                 | —                      | 单文件配置，转发为 `singletons`。                                                                                                                                          |
@@ -149,6 +149,7 @@ astro build
 
 - 自 Sveltia v0.105.0 起，Markdown widget 的预览净化（`sanitize_preview`）默认值为 `true`，以防御 XSS。若你依赖在预览中渲染原始 HTML，请在字段上显式设置 `sanitize_preview: false`。
 - Sveltia 已废弃集合级 `slug_length`（改用全局 `slug: { maxlength }`）与顶层 `logo_url` 键（改用 `logo: { src }` —— 本包的 `logoUrl` 选项已转发到新键）。
+- **Sveltia 5.0 已移除** `save_all_locales`、`omit_default_locale_from_filename`、`multiple_folders_i18n_root`、`automatic_deployments`、`yaml_quote`、集合级 `slug_length` 与 `{{fields._slug}}`，继续使用会直接报配置错误；对应替代为 `initial_locales`、`omit_default_locale_from_file_path`、`multiple_root_folders`、`skip_ci`、`output.yaml.quote`、全局 `slug.maxlength` 与 `slug: { editable: true }`。本包默认 `sveltiaVersion` 已升至 `5.26.0`；若通过 `sveltiaVersion` 继续锁定旧版 CMS，上述旧选项仍可用。
 
 ### 身份认证（GitHub OAuth）
 
@@ -649,7 +650,7 @@ export const collections = {
 | 全局 i18n   | `i18n.structure: multiple_folders`、`i18n.locales: [en, …]`、`i18n.default_locale: en`       | `i18n`                        |
 | 语言切换    | Sveltia 的语言切换器；每种语言 —— **包括默认语言** —— 都保存到 `{folder}/{locale}/{slug}.md` | Sveltia（运行时）             |
 | 字段级 i18n | `i18n: duplicate` 把共享字段复制到每种语言；`i18n: true` 标记可翻译字段                      | 字段定义                      |
-| 保存行为    | 集合 `i18n.save_all_locales: false`：保存时只写入正在编辑的语言                              | 集合的 `i18n`                 |
+| 保存行为    | 集合 `i18n.initial_locales: [en]`：保存时只写入正在编辑的语言                                | 集合的 `i18n`                 |
 | 媒体        | 全局与集合级的 `media_folder` / `public_folder`                                              | `mediaFolder`、`publicFolder` |
 
 生成该结构的配置写法：
@@ -670,7 +671,7 @@ sveltia({
             folder: "src/content/products", // en/、es/、ar/ 下是同名的 slug
             media_folder: "../../public/images/products",
             public_folder: "/images/products",
-            i18n: { save_all_locales: false },
+            i18n: { initial_locales: ["en"] },
             fields: [
                 { name: "title", widget: "string", i18n: true }, // 需要翻译
                 { name: "slug", widget: "string", i18n: "duplicate" }, // 各语言共享
@@ -681,7 +682,7 @@ sveltia({
 });
 ```
 
-每次构建都会输出生成的布局：`CMS structure: collections: products (src/content/products, save_all_locales: false); i18n: multiple_folders [en, es, ar], default_locale: en; media: public/images -> /images`，无需打开 `config.yml` 即可核对结构。
+每次构建都会输出生成的布局：`CMS structure: collections: products (src/content/products, initial_locales: [en]); i18n: multiple_folders [en, es, ar], default_locale: en; media: public/images -> /images`，无需打开 `config.yml` 即可核对结构。
 
 **注意：**
 
@@ -792,8 +793,18 @@ pnpm exec astro-sveltia-pages init:i18n --commit-author "你的名字 <you@users
 
 2.  在仓库添加 GitHub Secret（**Settings → Secrets and variables → Actions → New repository secret**）：
 
-    - `DEEPSEEK_API_KEY` — DeepSeek API Key（`sk-…` 开头），申请地址
-      <https://platform.deepseek.com>。端点由 `env.OPENAI_API_BASE` 配置
+    - `BAIDU_TRANSLATE_APPID` / `BAIDU_TRANSLATE_SECRET` — 百度翻译开放平台
+      APPID 与密钥（<https://fanyi-api.baidu.com>）。**0.6.8 起优先走百度**：
+      所有账号可用的常见 28 种语种直接调用通用翻译 API（不消耗 LLM token、成本更低）；
+      `Split target languages by engine` 先按语种拆分，`Translate with Baidu API`
+      负责译文（保护 frontmatter 键、代码块、链接与行内代码，增量缓存写在
+      `i18n-translations/baidu-<lang>.json`），百度不支持的语种及运行时拒绝的语种
+      （`58001` / 鉴权 / 余额错误）交由 DeepSeek 兜底。设
+      `env.TRANSLATION_ENGINE: "deepseek"` 可强制沿用 0.6.7 行为；
+      企业尊享版可用 `env.BAIDU_LANGS`（如 `"tr=tur,uk=ukr"`）追加 200+ 语种；
+      `BAIDU_MAX_BYTES` / `BAIDU_REQUEST_INTERVAL_MS` 控制单次字节数与调用间隔。
+    - `DEEPSEEK_API_KEY` — DeepSeek API Key（`sk-…` 开头），用于百度不支持的
+      语种与失败兜底，申请地址 <https://platform.deepseek.com>。端点由 `env.OPENAI_API_BASE` 配置
       （默认 `https://api.deepseek.com`），模型由 `env.TRANSLATION_MODEL` 配置
       （默认 `deepseek-flash`，旧名 `deepseek-v4-flash` 已退役）。
       翻译步骤会把 Key 注入为 `OPENAI_API_KEY`、把模型注入为

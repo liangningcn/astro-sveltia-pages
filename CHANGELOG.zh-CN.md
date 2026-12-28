@@ -8,6 +8,51 @@ English documentation: [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
+## 0.6.8
+
+### 新增
+
+- **自动翻译新增百度翻译 API 支持，优先使用百度。** 生成的 `i18n-translate.yml` 现在通过
+  `Split target languages by engine` 按语种拆分：所有账号可用的常见 28 种语种由
+  `Translate with Baidu API` 使用 `BAIDU_TRANSLATE_APPID` / `BAIDU_TRANSLATE_SECRET`
+  直接调用百度通用翻译 API；百度不支持的语种，以及运行时被百度拒绝的语种（`58001`、
+  鉴权/余额错误），自动交由现有的 `pelikhan/action-continuous-translation`（DeepSeek）兜底。
+  翻译器实现位于 `src/baidu-translate.ts`（构建时注入工作流），用不透明占位符保护
+  frontmatter 键、代码块、行内代码、Markdown 链接与 HTML，单次请求按
+  `BAIDU_MAX_BYTES`（默认 4500 字节）切片并遵守 `BAIDU_REQUEST_INTERVAL_MS`
+  （默认 1200ms，适配 1 QPS），增量缓存独立存放在
+  `i18n-translations/baidu-<lang>.json`。设置 `env.TRANSLATION_ENGINE: "deepseek"` 可完全
+  恢复 0.6.7 行为；企业尊享版可用 `env.BAIDU_LANGS`（`locale=baiduCode`）追加 200+ 语种。
+- **为 Sveltia 5 新增的 `seo` 与 `video` widget 补充 Zod schema**，纳入 JSON Schema
+  穷尽性探针与专项测试。
+
+### 变更
+
+- **固定版本从 `0.270.0` 升级到 `5.26.0`**：同步 `package.json`、`DEFAULT_SVELTIA_VERSION`
+  与 `sveltiaVersion` 文档，unpkg 加载的 CMS UI 与 `@sveltia/cms` 类型/schema 保持一致。
+- `CMS structure` 构建日志改为输出集合的 `initial_locales`，不再输出已移除的 `save_all_locales`。
+- `init:i18n` 的后续提示同时列出百度与 DeepSeek 两组 Secret。
+
+### 迁移
+
+- **Sveltia 5.0 破坏性变更**：移除了 7 个废弃选项，继续使用会直接报配置错误：
+  `automatic_deployments` → `skip_ci`；`save_all_locales` → `initial_locales`
+  （`save_all_locales: false` 等价于 `initial_locales: all`）；
+  `omit_default_locale_from_filename` → `omit_default_locale_from_file_path`；
+  `multiple_folders_i18n_root` → `multiple_root_folders`；
+  `{{fields._slug}}` slug 标签 → `slug: { editable: true }`；集合级 `slug_length` →
+  全局 `slug.maxlength`；`yaml_quote` → `output.yaml.quote`。本包自身生成的配置
+  从未使用这些选项；example 配置、文档与测试已改用
+  `i18n: { initial_locales: ["en"] }` 替代 `save_all_locales: false`。
+  必须停留在 0.x 的站点可显式设置 `sveltiaVersion: "0.270.0"`。
+- **消费者仓库需重跑 `pnpm exec astro-sveltia-pages init:i18n`**，以更新三份已提交的
+  快照（版本戳 `v0.6.8`）并启用百度优先工作流。要启用百度请添加
+  `BAIDU_TRANSLATE_APPID` 与 `BAIDU_TRANSLATE_SECRET` Secret；百度不支持的语种与兜底
+  仍需保留 `DEEPSEEK_API_KEY`。原有 `i18n-translations/<lang>.json` 增量缓存、
+  `ALLOW_PARTIAL_TRANSLATIONS` 与缺失重试机制均保持不变。
+
+---
+
 ## 0.6.7
 
 ### 新增

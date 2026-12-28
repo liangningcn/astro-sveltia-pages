@@ -10,6 +10,59 @@ section below.
 
 ---
 
+## 0.6.8
+
+### Added
+
+- **Baidu Translate API support in the auto-translation workflow (Baidu-first).**
+  The generated `i18n-translate.yml` now splits target locales in
+  `Split target languages by engine`: the 28 common languages available to every
+  Baidu account go through `Translate with Baidu API` using
+  `BAIDU_TRANSLATE_APPID` / `BAIDU_TRANSLATE_SECRET`, while unsupported locales
+  and languages Baidu rejects at runtime (`58001`, auth/quota errors) are
+  delegated to DeepSeek via the existing `pelikhan/action-continuous-translation`
+  fallback. The translator (`src/baidu-translate.ts`, transpiled into the
+  workflow at build time) protects frontmatter keys, code fences, inline code,
+  Markdown links and HTML with opaque tokens, chunks requests within
+  `BAIDU_MAX_BYTES` (default 4500 bytes), respects `BAIDU_REQUEST_INTERVAL_MS`
+  (default 1200 ms for 1 QPS), and keeps a separate incremental cache at
+  `i18n-translations/baidu-<lang>.json`. `env.TRANSLATION_ENGINE: "deepseek"`
+  restores the previous behavior; `env.BAIDU_LANGS` (`locale=baiduCode`) lets
+  enterprise accounts enable Baidu's 200+ language list.
+- **Zod schemas for Sveltia 5's `seo` and `video` widgets** in `fieldToZod`,
+  covered by the JSON Schema exhaustiveness canary and dedicated tests.
+
+### Changed
+
+- **Pinned Sveltia CMS upgraded from `0.270.0` to `5.26.0`** in `package.json`,
+  `DEFAULT_SVELTIA_VERSION` and `sveltiaVersion` docs. The unpkg CMS UI and the
+  `@sveltia/cms` types/schema stay in lockstep.
+- The `CMS structure` build log now reports collection `initial_locales` instead
+  of the removed `save_all_locales` option.
+- `init:i18n` next-step guidance lists both Baidu and DeepSeek secrets.
+
+### Migration
+
+- **Sveltia 5.0 breaking changes:** seven deprecated options were removed and
+  now raise configuration errors — `automatic_deployments` → `skip_ci`,
+  `save_all_locales` → `initial_locales` (`save_all_locales: false` ≡
+  `initial_locales: all`), `omit_default_locale_from_filename` →
+  `omit_default_locale_from_file_path`, `multiple_folders_i18n_root` →
+  `multiple_root_folders`, `{{fields._slug}}` slug tags →
+  `slug: { editable: true }`, collection `slug_length` → global `slug.maxlength`,
+  and `yaml_quote` → `output.yaml.quote`. This package's own generated config
+  never emitted those options; the example config, docs and tests now use
+  `i18n: { initial_locales: ["en"] }` instead of `save_all_locales: false`.
+  Sites that must stay on 0.x can pass `sveltiaVersion: "0.270.0"`.
+- **Re-run `pnpm exec astro-sveltia-pages init:i18n`** in consumer repositories
+  to pick up the Baidu-first workflow (the three committed snapshots are stamped
+  `v0.6.8`). Add `BAIDU_TRANSLATE_APPID` and `BAIDU_TRANSLATE_SECRET` secrets to
+  use Baidu; keep `DEEPSEEK_API_KEY` for unsupported locales and fallback.
+  Existing `i18n-translations/<lang>.json` caches and `ALLOW_PARTIAL_TRANSLATIONS`
+  / retry behavior are unchanged.
+
+---
+
 ## 0.6.7
 
 ### Added

@@ -107,12 +107,12 @@ export function describeCmsStructure(config: Record<string, unknown>): string {
             const name = text(collection.name) || "(unnamed)";
             const folder = text(collection.folder);
             const i18n = collection.i18n as Record<string, unknown> | undefined;
-            const saveAll =
-                i18n && typeof i18n === "object" && "save_all_locales" in i18n
-                    ? `, save_all_locales: ${String(i18n.save_all_locales)}`
+            const initialLocales =
+                i18n && typeof i18n === "object" && "initial_locales" in i18n
+                    ? `, initial_locales: ${Array.isArray(i18n.initial_locales) ? i18n.initial_locales.join("/") : String(i18n.initial_locales)}`
                     : "";
 
-            return folder ? `${name} (${folder}${saveAll})` : name;
+            return folder ? `${name} (${folder}${initialLocales})` : name;
         })
         .join(", ");
     const i18n = config.i18n as CmsStructureOptions | undefined;

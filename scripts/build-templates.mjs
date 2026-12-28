@@ -59,9 +59,12 @@ const I18N_DIST_DIR = "dist/templates/i18n";
 // The CI validator inside the workflow runs the SAME parser as src/cli.ts.
 // This file is compiled to dependency-free JS and injected between two markers.
 const I18N_PARSER_SOURCE = "src/i18n-config.ts";
+const BAIDU_TRANSLATOR_SOURCE = "src/baidu-translate.ts";
 const I18N_WORKFLOW = "templates/i18n/i18n-translate.yml";
 const PARSER_BEGIN = "// BEGIN GENERATED I18N PARSER";
 const PARSER_END = "// END GENERATED I18N PARSER";
+const BAIDU_BEGIN = "// BEGIN GENERATED BAIDU TRANSLATOR";
+const BAIDU_END = "// END GENERATED BAIDU TRANSLATOR";
 
 // Mirrors the formatter profile in vite.config.ts.
 const FORMAT_OPTIONS = {
@@ -173,6 +176,67 @@ async function injectI18nParser() {
 }
 
 /**
+ * Compiles `src/baidu-translate.ts` to CommonJS JS and injects it into the
+ * workflow's "Translate with Baidu API" step. Keeping the implementation in
+ * TypeScript makes it unit-testable with `pnpm test` while the generated
+ * workflow stays self-contained (no runtime dependencies).
+ */
+async function injectBaiduTranslator() {
+    const source = await readFile(join(root, BAIDU_TRANSLATOR_SOURCE), "utf-8");
+    const { outputText } = ts.transpileModule(source, {
+        compilerOptions: {
+            target: ts.ScriptTarget.ES2022,
+            module: ts.ModuleKind.CommonJS,
+        },
+        fileName: BAIDU_TRANSLATOR_SOURCE,
+    });
+    if (!outputText.includes("function runBaiduTranslation")) {
+        throw new Error("Baidu translator was not compiled correctly.");
+    }
+
+    const workflowPath = join(root, I18N_WORKFLOW);
+    let lines = (await readFile(workflowPath, "utf-8")).split("\n");
+    let cursor = 0;
+    let count = 0;
+
+    // Both the language-splitting step and the Baidu translation step use the
+    // shared helpers, so inject into every marker pair. `cursor` skips past
+    // each replaced block so the loop terminates.
+    while (cursor < lines.length) {
+        const beginIndex = lines.findIndex(
+            (line, index) => index >= cursor && line.includes(BAIDU_BEGIN),
+        );
+        const endIndex = lines.findIndex(
+            (line, index) => index > beginIndex && line.includes(BAIDU_END),
+        );
+
+        if (beginIndex < 0 || endIndex < 0) {
+            break;
+        }
+
+        const indent = lines[beginIndex].match(/^\s*/)?.[0] ?? "";
+        const injected = outputText
+            .trimEnd()
+            .split("\n")
+            .map((line) => (line ? indent + line : ""))
+            .join("\n");
+        lines = [...lines.slice(0, beginIndex + 1), injected, ...lines.slice(endIndex)];
+        cursor = beginIndex + 1 + injected.split("\n").length + 1;
+        count += 1;
+    }
+
+    if (count === 0) {
+        throw new Error(`${I18N_WORKFLOW} is missing the Baidu translator markers.`);
+    }
+
+    await writeFile(workflowPath, lines.join("\n"), "utf-8");
+
+    console.log(
+        `[astro-sveltia-pages] Injected Baidu translator into ${I18N_WORKFLOW}.`,
+    );
+}
+
+/**
  * Copies the i18n workflow templates into the published `dist/templates/i18n`
  * directory and guards against accidental removal of required placeholders.
  */
@@ -227,6 +291,12 @@ async function buildI18nTemplates() {
             "__DETECTED_LANGS__",
             "__LANGS_OVERRIDE__",
             "__DEFAULT_LOCALE__",
+            // 0.6.8: Baidu-first translation with DeepSeek fallback
+            "BAIDU_TRANSLATE_APPID",
+            "BAIDU_TRANSLATE_SECRET",
+            "BAIDU_REQUEST_INTERVAL_MS",
+            "Translate with Baidu API",
+            BAIDU_BEGIN,
         ],
         "glossary.md": ["__TEMPLATE_VERSION__", "__PROJECT_NAME__"],
         "remap-translations.sh": ["__TEMPLATE_VERSION__"],
@@ -322,6 +392,11 @@ async function buildI18nTemplates() {
             "CI validator fails instead of silently skipping an unparsable config",
         ],
         ["Verify i18n template version", "CI-side stale-template gate (0.3.6)"],
+        [
+            'TRANSLATION_ENGINE: "baidu-first"',
+            "Baidu-first translation engine default (0.6.8)",
+        ],
+        ["runBaiduTranslation(", "Baidu translator injected into the workflow (0.6.8)"],
         [
             'TEMPLATE_VERSION: "__TEMPLATE_VERSION__"',
             "template version exposed to the CI gate",
@@ -485,6 +560,7 @@ async function main() {
     await assertNoPrivateIdentifiers();
     await buildAuthTemplates();
     await injectI18nParser();
+    await injectBaiduTranslator();
     await buildI18nTemplates();
 }
 
