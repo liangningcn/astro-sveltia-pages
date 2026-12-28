@@ -703,9 +703,11 @@ sveltia({
         它会自动探测 `sveltia-cms.config.mjs` / `sveltia.config.mjs`、经典 YAML
         配置 `public/admin/config.yml`（无引号的 `locales: [en, fr]` 同样能解析），
         0.4.7 起还会回退解析 `astro.config.{mjs,js,mts,ts}` 里内联的
-        `sveltia({...})`（含重命名过的默认导入）。若参数是变量（如
-        `sveltia(options)`）则无法静态解析，命令会明确报错并提示改用
-        `--config <path>`，绝不猜测。随后读取 `i18n.default_locale`、
+        `sveltia({...})`（含重命名过的默认导入）。当集成选项放在独立模块里
+        （`sveltia(options)`，且 `options` 由相对路径导入）时，`init:i18n`
+        会跟随该导入，并优先于通用的 `config.yml` / `public/admin/config.yml`
+        文件，避免误用其中的示例语言清单。若参数来源无法静态解析，命令仍会
+        明确报错并提示改用 `--config <path>`，绝不猜测。随后读取 `i18n.default_locale`、
         `i18n.locales` 与 `i18n.structure`，填充模板占位符，并写出三份文件
         （0.4.0 起**不再解析集合**，是否翻译由每篇 md 的 frontmatter 决定）：
 

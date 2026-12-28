@@ -20,6 +20,7 @@ import {
     localeKey,
     parseI18nConfig,
     parseLocaleList,
+    resolveOptionsImport,
     stripConfigComments,
 } from "./i18n-config.js";
 import {
@@ -560,15 +561,109 @@ function isAstroConfigName(name: string): boolean {
     return basename(name).includes("astro.config.");
 }
 
+const I18N_ASTRO_CANDIDATES = I18N_CONFIG_CANDIDATES.filter(isAstroConfigName);
+
 /**
- * Resolves the CMS config. An `astro.config.*` fallback is only adopted when
- * the inline `sveltia({...})` options can be parsed statically; a config that
- * exists but cannot be parsed gets its own actionable error instead of the
- * generic "not found" message.
+ * Parses one config file. When `astro.config.*` passes an imported options
+ * object to `sveltia(...)`, follow that relative import instead of failing on
+ * the variable argument or silently reading a lower-priority config file.
  */
-function readI18nConfigPath(cwd: string, configArg: string | undefined): string {
-    const candidates = configArg ? [configArg] : I18N_CONFIG_CANDIDATES;
-    const failures: { candidate: string; message: string }[] = [];
+function parseI18nConfigFile(
+    cwd: string,
+    relPath: string,
+): { path: string; parsed: ReturnType<typeof parseI18nConfig> } {
+    let current = relPath.replace(/\\/g, "/");
+    let text = readFileSync(join(cwd, current), "utf-8");
+    let parsed = parseI18nConfig(text, isAstroConfigName(current));
+
+    if (isAstroConfigName(current) && !parsed.ok && parsed.error.includes("变量引用")) {
+        const imported = resolveOptionsImport(current, text, (candidate) =>
+            existsSync(join(cwd, candidate)),
+        );
+
+        if (imported) {
+            current = imported.path;
+            text = readFileSync(join(cwd, current), "utf-8");
+            parsed = parseI18nConfig(text, false);
+        }
+    }
+
+    return { path: join(cwd, current), parsed };
+}
+
+/**
+ * Resolves the authoritative CMS config and its parsed locales.
+ *
+ * An `astro.config.*` that passes an imported options object
+ * (`sveltia(options)`) wins over generic `config.yml` / `public/admin/config.yml`
+ * candidates: those generated configs often hold stale/example locale lists,
+ * which used to produce a wrong `TARGET_LANGS` without any error. If the
+ * variable's source cannot be resolved locally, fail loudly instead of falling
+ * back to a guess.
+ */
+function readI18nConfigPath(
+    cwd: string,
+    configArg: string | undefined,
+): { path: string; parsed: ReturnType<typeof parseI18nConfig> } {
+    if (configArg) {
+        const path = join(cwd, configArg);
+
+        if (!existsSync(path)) {
+            fail(`--config 指定的文件不存在：${configArg}`);
+        }
+
+        return parseI18nConfigFile(cwd, configArg);
+    }
+
+    let importedOptions: { path: string } | "unresolved" | null = null;
+
+    for (const astro of I18N_ASTRO_CANDIDATES) {
+        const astroPath = join(cwd, astro);
+
+        if (!existsSync(astroPath)) {
+            continue;
+        }
+
+        let text: string;
+
+        try {
+            text = readFileSync(astroPath, "utf-8");
+        } catch {
+            continue;
+        }
+
+        const parsed = parseI18nConfig(text, true);
+
+        if (parsed.ok) {
+            continue;
+        }
+
+        const imported = resolveOptionsImport(astro, text, (candidate) =>
+            existsSync(join(cwd, candidate)),
+        );
+
+        if (imported) {
+            importedOptions = imported;
+            break;
+        }
+
+        if (parsed.error.includes("变量引用")) {
+            importedOptions = "unresolved";
+            break;
+        }
+    }
+
+    if (importedOptions === "unresolved") {
+        fail(
+            "astro.config 里的 sveltia() 参数是变量引用，且无法静态解析其导入来源。\n" +
+                "      请用 --config <path> 指向实际的 Sveltia 配置文件（例如导出选项对象的模块），" +
+                "或把 i18n.locales 写成字面量数组。",
+        );
+    }
+
+    const candidates = importedOptions
+        ? [importedOptions.path, ...I18N_CONFIG_CANDIDATES]
+        : I18N_CONFIG_CANDIDATES;
 
     for (const candidate of candidates) {
         const path = join(cwd, candidate);
@@ -578,42 +673,23 @@ function readI18nConfigPath(cwd: string, configArg: string | undefined): string 
         }
 
         if (!configArg && isAstroConfigName(candidate)) {
-            let text: string;
-
-            try {
-                text = readFileSync(path, "utf-8");
-            } catch {
-                continue;
-            }
-
-            const inline = extractInlineSveltiaBlock(stripConfigComments(text));
+            const inline = extractInlineSveltiaBlock(
+                stripConfigComments(readFileSync(path, "utf-8")),
+            );
 
             // A plain Astro config with no integration is not a CMS config.
             if (inline.status === "not-found") {
                 continue;
             }
-
-            const result = parseI18nConfig(text, true);
-
-            if (!result.ok) {
-                failures.push({
-                    candidate,
-                    message: describeParseError(result, candidate),
-                });
-                continue;
-            }
         }
 
-        return path;
-    }
+        const resolved = parseI18nConfigFile(cwd, candidate);
 
-    if (failures.length > 0) {
-        const first = failures[0];
+        if (!resolved.parsed.ok) {
+            fail(describeParseError(resolved.parsed, resolved.path));
+        }
 
-        fail(
-            `找到 ${first.candidate}，但它含 sveltia() 集成却无法静态解析 i18n 配置。\n` +
-                `      ${first.message}`,
-        );
+        return resolved;
     }
 
     fail(
@@ -736,20 +812,12 @@ export function runInitI18n(args: string[], cwd: string = process.cwd()): void {
     const explicitLocales = parseLocaleList(readArgValue(args, "--locales") ?? "");
     const projectName = readArgValue(args, "--project-name") ?? deriveProjectName(cwd);
 
-    const configPath = readI18nConfigPath(cwd, configArg);
+    const { path: configPath, parsed } = readI18nConfigPath(cwd, configArg);
     // `relative()` returns backslashes on Windows. Those are unknown escape
     // sequences inside a YAML double-quoted scalar (e.g. `public\admin\...`),
     // so always emit POSIX separators for paths written into the workflow.
     const configRelative =
         relative(cwd, configPath).replace(/\\/g, "/") || "sveltia-cms.config.mjs";
-    const parsed = parseI18nConfig(
-        readFileSync(configPath, "utf-8"),
-        isAstroConfigName(configPath),
-    );
-
-    if (!parsed.ok) {
-        fail(describeParseError(parsed, configRelative));
-    }
 
     // Explicit CLI flags win over the config, per the documented priority.
     const defaultLocale = explicitDefaultLocale || parsed.defaultLocale || "en";

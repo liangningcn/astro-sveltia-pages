@@ -714,9 +714,12 @@ Once the CMS edits only the English source (see the Sveltia settings below), you
             classic YAML configs such as `public/admin/config.yml` (unquoted
             `locales: [en, fr]` works too), and since 0.4.7 an inline
             `sveltia({...})` in `astro.config.{mjs,js,mts,ts}` — including renamed
-            default imports. A variable argument such as `sveltia(options)` cannot
-            be resolved statically: the command fails with a hint to use
-            `--config <path>` instead of guessing. It reads
+            default imports. When the integration is configured in a separate
+            module (`sveltia(options)` with `options` imported from a relative
+            path), `init:i18n` follows that import and gives it priority over
+            generic `config.yml` / `public/admin/config.yml` files. An argument
+            whose source cannot be resolved statically still fails with a hint
+            to use `--config <path>` instead of guessing. It reads
             `i18n.default_locale`, `i18n.locales` and `i18n.structure`, fills the
             template placeholders, and writes three files. Since 0.4.0 it **no longer
             parses collections** — each Markdown file decides for itself:

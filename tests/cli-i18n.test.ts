@@ -811,17 +811,23 @@ function runValidator(
         detectedLangs?: string;
         override?: string;
         defaultLocale?: string;
+        extraFiles?: Record<string, string>;
     } = {},
 ) {
     const logs: string[] = [];
     const errors: string[] = [];
     let code = 0;
+    const configPath = options.configPath ?? "sveltia.config.mjs";
+    const files = { [configPath]: configText, ...options.extraFiles };
 
     try {
         runInNewContext(validatorScript(), {
             require: (name: string) => {
                 if (name === "fs") {
-                    return { existsSync: () => true, readFileSync: () => configText };
+                    return {
+                        existsSync: (file: string) => Object.hasOwn(files, file),
+                        readFileSync: (file: string) => files[file],
+                    };
                 }
 
                 throw new Error(`unexpected require: ${name}`);
@@ -1548,5 +1554,137 @@ describe("init:i18n — real language detection (0.4.7)", () => {
                 detectedLangs: "zh",
             }).code,
         ).toBe(1);
+    });
+});
+
+// 0.6.10: when `astro.config.*` passes an imported options object to the
+// integration (`sveltia(options)`), init:i18n must follow that import instead
+// of falling back to a generic `public/admin/config.yml` / `config.yml` (which
+// often holds example defaults) and silently computing a wrong TARGET_LANGS.
+const ASTRO_IMPORTED_OPTIONS = `import { defineConfig } from "astro/config";
+import sveltiaPages from "astro-sveltia-pages";
+import { sveltiaOptions } from "./config/cms.mjs";
+
+export default defineConfig({
+  integrations: [sveltiaPages(sveltiaOptions)],
+});
+`;
+
+const SEPARATE_OPTIONS_CONFIG = `export const collections = [
+  { name: 'blog', folder: 'src/content/blog', i18n: { initial_locales: ['en'] } },
+];
+export const sveltiaOptions = {
+  collections,
+  i18n: {
+    structure: 'multiple_folders',
+    default_locale: 'en',
+    locales: ['en', 'fr', 'de'],
+  },
+};
+`;
+
+// A stale generated CMS config with the example site's locale list.
+const EXAMPLE_DEFAULTS_YAML = `i18n:
+  structure: multiple_folders
+  default_locale: en
+  locales: [en, fr, de, es, ja, zh, pt, ru, ar, ko, it, nl, pl, tr, vi, th]
+`;
+
+describe("init:i18n — imported integration options (0.6.10)", () => {
+    function writeSeparateOptionsProject(cwd: string): void {
+        writeFileSync(join(cwd, "astro.config.mjs"), ASTRO_IMPORTED_OPTIONS);
+        mkdirSync(join(cwd, "config"), { recursive: true });
+        writeFileSync(join(cwd, "config", "cms.mjs"), SEPARATE_OPTIONS_CONFIG);
+        mkdirSync(join(cwd, "public", "admin"), { recursive: true });
+        writeFileSync(
+            join(cwd, "public", "admin", "config.yml"),
+            EXAMPLE_DEFAULTS_YAML,
+        );
+    }
+
+    it("follows the relative import and wins over stale YAML defaults", () => {
+        const cwd = makeTempDir();
+        writeSeparateOptionsProject(cwd);
+
+        captureRun([], cwd);
+
+        expect(workflowEnv(cwd).CONFIG_FILE).toBe("config/cms.mjs");
+        expect(workflowEnv(cwd).TARGET_LANGS).toBe("de,fr");
+        expect(workflowEnv(cwd).DEFAULT_LOCALE).toBe("en");
+    });
+
+    it("CLI and CI validator agree on the imported options file", () => {
+        const cwd = makeTempDir();
+        writeSeparateOptionsProject(cwd);
+
+        captureRun([], cwd);
+
+        expect(
+            runValidator(SEPARATE_OPTIONS_CONFIG, "de,fr", {
+                configPath: "config/cms.mjs",
+            }).code,
+        ).toBe(0);
+        expect(
+            runValidator(ASTRO_IMPORTED_OPTIONS, "de,fr", {
+                configPath: "astro.config.mjs",
+                extraFiles: { "config/cms.mjs": SEPARATE_OPTIONS_CONFIG },
+            }).code,
+        ).toBe(0);
+        expect(
+            runValidator(
+                ASTRO_IMPORTED_OPTIONS,
+                "ar,de,es,fr,it,ja,ko,nl,pl,pt,ru,th,tr,vi,zh",
+                {
+                    configPath: "astro.config.mjs",
+                    extraFiles: { "config/cms.mjs": SEPARATE_OPTIONS_CONFIG },
+                },
+            ).code,
+        ).toBe(1);
+    });
+
+    it("follows the import even when --config explicitly points at astro.config.mjs", () => {
+        const cwd = makeTempDir();
+        writeSeparateOptionsProject(cwd);
+
+        captureRun(["--config", "astro.config.mjs"], cwd);
+
+        expect(workflowEnv(cwd).CONFIG_FILE).toBe("config/cms.mjs");
+        expect(workflowEnv(cwd).TARGET_LANGS).toBe("de,fr");
+    });
+
+    it("resolves extensionless relative imports", () => {
+        const cwd = makeTempDir();
+        writeFileSync(
+            join(cwd, "astro.config.mjs"),
+            ASTRO_IMPORTED_OPTIONS.replace("./config/cms.mjs", "./config/cms"),
+        );
+        mkdirSync(join(cwd, "config"), { recursive: true });
+        writeFileSync(join(cwd, "config", "cms.mjs"), SEPARATE_OPTIONS_CONFIG);
+
+        captureRun([], cwd);
+
+        expect(workflowEnv(cwd).CONFIG_FILE).toBe("config/cms.mjs");
+        expect(workflowEnv(cwd).TARGET_LANGS).toBe("de,fr");
+    });
+
+    it("fails loudly instead of falling back to YAML when the imported file is missing", () => {
+        const cwd = makeTempDir();
+        writeFileSync(join(cwd, "astro.config.mjs"), ASTRO_IMPORTED_OPTIONS);
+        mkdirSync(join(cwd, "public", "admin"), { recursive: true });
+        writeFileSync(
+            join(cwd, "public", "admin", "config.yml"),
+            EXAMPLE_DEFAULTS_YAML,
+        );
+        const ci = runValidator(ASTRO_IMPORTED_OPTIONS, "de,fr", {
+            configPath: "astro.config.mjs",
+        });
+
+        const errors = captureFailure([], cwd).join("\n");
+
+        expect(errors).toContain("变量引用");
+        expect(errors).toContain("请用 --config");
+        expect(ci.code).toBe(1);
+        expect(ci.errors.join("\n")).toContain("变量引用");
+        expect(existsSync(workflowPath(cwd))).toBe(false);
     });
 });

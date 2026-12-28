@@ -384,7 +384,7 @@ async function buildI18nTemplates() {
         ],
         [PARSER_BEGIN, "CI validator carries the generated shared i18n parser"],
         [
-            "const result = parseI18nConfig(src, isAstro);",
+            "let result = parseI18nConfig(src, isAstro);",
             "CI validator uses the same parser as the CLI",
         ],
         [
