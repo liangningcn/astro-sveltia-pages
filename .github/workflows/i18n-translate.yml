@@ -1,4 +1,4 @@
-# astro-sveltia-pages i18n template v0.6.8
+# astro-sveltia-pages i18n template v0.6.9
 # .github/workflows/i18n-translate.yml
 #
 # 来源: astro-sveltia-pages —— i18n 自动翻译工作流模板。
@@ -176,7 +176,7 @@ env:
     CONFIG_FILE: "example/astro.config.mjs"
     # 生成本文件的模板版本（由 init:i18n 填入）。detect 阶段会与 lockfile /
     # package.json 里实际安装的包版本比对，不一致即终止，避免继续跑旧快照。
-    TEMPLATE_VERSION: "0.6.8"
+    TEMPLATE_VERSION: "0.6.9"
     # 暂存目录：必须是【非隐藏】目录且路径中不含两位语言码目录段。
     # pelikhan/action-continuous-translation 会过滤含 /xx/ 语言目录的文件，
     # 而 GenAIScript 的 glob 默认忽略以点开头的隐藏目录（0.3.4 的隐藏暂存目录因此失效）。
@@ -988,14 +988,7 @@ jobs:
                   }
                   /** Baidu MD5 signature: `appid + q + salt + secret` (q must NOT be URL-encoded). */
                   function buildBaiduParams(appid, secret, q, from, to, salt, md5) {
-                      return {
-                          q,
-                          from,
-                          to,
-                          appid,
-                          salt,
-                          sign: md5(appid + q + salt + secret),
-                      };
+                      return { q, from, to, appid, salt, sign: md5(appid + q + salt + secret) };
                   }
                   /** Replaces inline code, HTML, URLs and images with opaque tokens. */
                   function protectInline(text) {
@@ -1015,7 +1008,7 @@ jobs:
                           return false;
                       }
                       // YAML structures, references, tags, dates, numbers, booleans, paths.
-                      if (/^[\[{|&*!>-]/.test(value) || /^(?:true|false|null|~)$/i.test(value)) {
+                      if (/^[[{|&*!>-]/.test(value) || /^(?:true|false|null|~)$/i.test(value)) {
                           return false;
                       }
                       if (/^\d{4}-\d{2}-\d{2}/.test(value) || /^-?\d+(?:\.\d+)?$/.test(value)) {
@@ -1050,8 +1043,7 @@ jobs:
                                   break;
                               }
                               const match = /^(\s*)([A-Za-z0-9_-]+)(\s*:\s*)(.*)$/.exec(line);
-                              if (match &&
-                                  !exports.PROTECTED_FRONTMATTER_KEYS.has(match[2].toLowerCase())) {
+                              if (match && !exports.PROTECTED_FRONTMATTER_KEYS.has(match[2].toLowerCase())) {
                                   const [, indent, key, colon, rawValue] = match;
                                   const quoteMatch = /^(["'])([\s\S]*)\1(s*,?\s*(?:#.*)?)$/.exec(rawValue);
                                   const quote = quoteMatch ? quoteMatch[1] : "";
@@ -1118,13 +1110,7 @@ jobs:
                               out.push({ kind: "raw", text: line });
                               continue;
                           }
-                          out.push({
-                              kind: "translate",
-                              query,
-                              tokens,
-                              prefix,
-                              suffix: "",
-                          });
+                          out.push({ kind: "translate", query, tokens, prefix, suffix: "" });
                       }
                       return { lines: out };
                   }
@@ -1218,7 +1204,9 @@ jobs:
                                   try {
                                       const response = await deps.fetch(opts.apiBase, {
                                           method: "POST",
-                                          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+                                          headers: {
+                                              "Content-Type": "application/x-www-form-urlencoded",
+                                          },
                                           body,
                                       });
                                       result.apiCalls += 1;
@@ -1234,12 +1222,16 @@ jobs:
                                   }
                                   const data = payload;
                                   if (data.error_code) {
-                                      if (RETRYABLE_ERROR_CODES.has(String(data.error_code)) && attempt < 3) {
-                                          deps.log(`百度翻译 ${lang} 返回 ${data.error_code}（${data.error_msg ?? ""}），${attempt + 1}s 后重试。`);
+                                      const code = String(data.error_code);
+                                      if (RETRYABLE_ERROR_CODES.has(code) && attempt < 3) {
+                                          deps.log(`百度翻译 ${lang} 返回 ${code}（${data.error_msg ?? ""}），${attempt + 1}s 后重试。`);
                                           await deps.sleep(1000 * (attempt + 1));
                                           continue;
                                       }
-                                      failLanguage(`error_code ${data.error_code}（${data.error_msg ?? "未知错误"}）`);
+                                      const category = FALLBACK_ERROR_CODES.has(code)
+                                          ? "百度服务不可用"
+                                          : "未知错误";
+                                      failLanguage(`error_code ${code}（${category}：${data.error_msg ?? "无详情"}）`);
                                       return null;
                                   }
                                   const results = data.trans_result;

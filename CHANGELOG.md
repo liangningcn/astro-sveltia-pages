@@ -10,6 +10,28 @@ section below.
 
 ---
 
+## 0.6.9
+
+### Changed
+
+- **The publish workflow's registry verification window is extended from 5 to
+  10 minutes.** npm's publish-time malware scanning (announced 2026-07-28)
+  delays a freshly published version's availability by ~5 minutes, up to 15+
+  at peak; the `Verify registry integrity` step now outwaits that window
+  instead of timing out on a healthy release.
+
+### Notes
+
+- This is the first release intended to go out through the CI `publish` job
+  via npm **Trusted Publishing** (OIDC). Configure the trusted publisher in
+  the npmjs.com package settings first (`liangningcn/astro-sveltia-pages`,
+  workflow `publish.yml`, no environment); local `pnpm publish` remains the
+  fallback while that is not configured.
+- The npmjs.com package page may take a while to render the README of a
+  freshly published version; the README is present in the published tarball.
+
+---
+
 ## 0.6.8
 
 ### Added

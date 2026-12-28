@@ -8,6 +8,23 @@ English documentation: [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
+## 0.6.9
+
+### 变更
+
+- **发布工作流的 registry 校验窗口从 5 分钟延长到 10 分钟。** npm 的发布时恶意软件扫描
+  （2026-07-28 公告）会让新发布版本延迟约 5 分钟（高峰可达 15 分钟以上）才可安装；
+  `Verify registry integrity` 步骤现在会等满该窗口，而不是在正常发布上超时。
+
+### 说明
+
+- 这是第一个计划由 CI `publish` job 通过 npm **Trusted Publishing**（OIDC）发布的版本。
+  请先在 npmjs.com 包设置里配置 trusted publisher（`liangningcn/astro-sveltia-pages`、
+  workflow `publish.yml`、Environment 留空）；未配置前，本地 `pnpm publish` 仍是兜底方式。
+- npmjs.com 包页面渲染新发布版本的 README 可能有延迟；README 已包含在发布的 tarball 中。
+
+---
+
 ## 0.6.8
 
 ### 新增
