@@ -57,7 +57,7 @@ export type SveltiaPagesOptions = {
     backendName?: string;
     /**
      * Sveltia CMS version loaded from unpkg, without the leading `@`.
-     * Default: `5.26.0` (pinned; previously `latest`).
+     * Default: `5.26.2` (pinned; previously `latest`).
      */
     sveltiaVersion?: string;
     /**

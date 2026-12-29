@@ -122,7 +122,7 @@ astro build
 | `appTitle`          | `string`                                                                    | `"Sveltia CMS"`        | 浏览器标签 / 登录页标题。                                                                                                                                                  |
 | `logo`              | `{ src, ... }`                                                              | —                      | CMS 徽标，转发为 `logo`。                                                                                                                                                  |
 | `backendName`       | `string`                                                                    | `"github"`             | Git 后端名称。                                                                                                                                                             |
-| `sveltiaVersion`    | `string`                                                                    | `"5.26.0"`             | 从 unpkg 加载的 Sveltia 版本，**已锁定**以保证可复现（此前为 `"latest"`）。仅在有意升级时覆盖。                                                                            |
+| `sveltiaVersion`    | `string`                                                                    | `"5.26.2"`             | 从 unpkg 加载的 Sveltia 版本，**已锁定**以保证可复现（此前为 `"latest"`）。仅在有意升级时覆盖。                                                                            |
 | `extraConfig`       | `object`                                                                    | —                      | 逃生通道，浅合并进生成的配置。与生成值冲突的键会覆盖生成值，并对每个冲突键输出一条警告。                                                                                   |
 | `platform`          | `"cloudflare" \| "workers" \| "edgeone" \| "vercel" \| "netlify" \| "deno"` | 自动判定               | OAuth 代理的部署平台。仅影响 `astro build` 结束时输出的部署提示；产物由 `astro-sveltia-pages init` 生成，省略 `--platform` 时自动判定（见[平台自动判定](#平台自动判定)）。 |
 | `singletons`        | `unknown[]`                                                                 | —                      | 单文件配置，转发为 `singletons`。                                                                                                                                          |
@@ -149,7 +149,8 @@ astro build
 
 - 自 Sveltia v0.105.0 起，Markdown widget 的预览净化（`sanitize_preview`）默认值为 `true`，以防御 XSS。若你依赖在预览中渲染原始 HTML，请在字段上显式设置 `sanitize_preview: false`。
 - Sveltia 已废弃集合级 `slug_length`（改用全局 `slug: { maxlength }`）与顶层 `logo_url` 键（改用 `logo: { src }` —— 本包的 `logoUrl` 选项已转发到新键）。
-- **Sveltia 5.0 已移除** `save_all_locales`、`omit_default_locale_from_filename`、`multiple_folders_i18n_root`、`automatic_deployments`、`yaml_quote`、集合级 `slug_length` 与 `{{fields._slug}}`，继续使用会直接报配置错误；对应替代为 `initial_locales`、`omit_default_locale_from_file_path`、`multiple_root_folders`、`skip_ci`、`output.yaml.quote`、全局 `slug.maxlength` 与 `slug: { editable: true }`。本包默认 `sveltiaVersion` 已升至 `5.26.0`；若通过 `sveltiaVersion` 继续锁定旧版 CMS，上述旧选项仍可用。
+- **Sveltia 5.0 已移除** `save_all_locales`、`omit_default_locale_from_filename`、`multiple_folders_i18n_root`、`automatic_deployments`、`yaml_quote`、集合级 `slug_length` 与 `{{fields._slug}}`，继续使用会直接报配置错误；对应替代为 `initial_locales`、`omit_default_locale_from_file_path`、`multiple_root_folders`、`skip_ci`、`output.yaml.quote`、全局 `slug.maxlength` 与 `slug: { editable: true }`。本包默认 `sveltiaVersion` 已升至 `5.26.2`；若通过 `sveltiaVersion` 继续锁定旧版 CMS，上述旧选项仍可用。
+- **构建期配置门禁（0.7.1）：** `sveltia()` 在写出 `admin/` 前校验生成的配置。Sveltia 5 已移除的选项会让构建直接失败，并指出具体路径与替代写法；`locale`、`site_name` 等未定义顶层键与废弃的 `logo_url` 输出警告。需要保留旧选项时显式设置 `sveltiaVersion: "0.270.0"`。
 
 ### 身份认证（GitHub OAuth）
 
@@ -482,7 +483,7 @@ sveltia({
 若你的主机发送严格的 `Content-Security-Policy`，至少为 `/admin/*` 放行以下内容（本包**不会**生成响应头）：
 
 - 脚本：`unpkg.com`（若更换 CDN 则为 `cdn.jsdelivr.net`）
-- 连接：`api.github.com`、`github.com`、`raw.githubusercontent.com`、你的 R2 公开域名、`unpkg.com`
+- 连接：`api.github.com`、`github.com`、`raw.githubusercontent.com`、你的 R2 公开域名、`unpkg.com`、`data:` 与 `blob:`（Sveltia 会读取内联默认徽标与动态生成的 PWA manifest）
 - 图片：`data:`、`blob:`、`https:`（媒体预览）
 
 ## Content Loader

@@ -8,6 +8,38 @@ English documentation: [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
+## 0.7.1
+
+### 变更
+
+- **固定 Sveltia CMS 升级到 `5.26.2`**：同步 `package.json`、`DEFAULT_SVELTIA_VERSION`、
+  `pnpm-workspace.yaml`、`docs/compatibility.md` 与中英 README。新生成的后台页面不再提示
+  "A new version (5.26.2) is available"。
+
+### 新增
+
+- **构建期 Sveltia 配置兼容性门禁**（`src/config-compat.ts`）：`buildCmsConfig()` 现在校验最终配置，
+  覆盖 `extraConfig`、集合、集合文件、单条目文件与集合分组：
+    - Sveltia CMS 5.0 已移除的选项（`save_all_locales`、
+      `omit_default_locale_from_filename`、`structure: multiple_folders_i18n_root`、
+      `automatic_deployments`、集合级 `slug_length`、`yaml_quote`、`{{fields._slug}}` slug 标签）
+      现在会在构建时直接报错，给出准确的配置路径、替代写法与迁移指南链接，不再等到浏览器里
+      出现 "Errors found in configuration"。
+    - 未定义的顶层键（`locale`、`site_name`、`search`、`local_backend`）与废弃的 `logo_url`
+      会输出构建警告，并给出具体修复方式（`app_title`、跟随浏览器语言、`logo.src` 等）。
+    - 显式锁定 0.x `sveltiaVersion` 的项目仍可继续使用 5.0 之前的选项。
+- 中英 README 补充 Sveltia 5 所需的 `connect-src data:` 与 `blob:` CSP 放行说明
+  （内联默认徽标与动态生成的 PWA manifest）。
+
+### 说明
+
+- 浏览器扩展日志（Immersive Translate、Chrome 内置 AI）、PWA `beforeinstallpromptevent`
+  警告与用户取消 OAuth（`AbortError: Authentication aborted`）均与本包无关。
+  `/admin/config.yml` 报 `404` 说明主机未部署 `dist/admin/config.yml`（部分主机随后会把
+  无扩展名路径 301 到带斜杠地址），应检查部署产物而非 CMS 配置。
+
+---
+
 ## 0.7.0
 
 ### 修复

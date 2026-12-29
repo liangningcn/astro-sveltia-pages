@@ -275,10 +275,11 @@ export default function sveltiaPages(options: SveltiaPagesOptions): AstroIntegra
                     logger,
                 );
 
-                const { config: generated, conflicts } = buildCmsConfig(
-                    options,
-                    config.site,
-                );
+                const {
+                    config: generated,
+                    conflicts,
+                    warnings,
+                } = buildCmsConfig(options, config.site);
 
                 // Without an explicit `platform`, follow the Astro adapter and
                 // the project config (wrangler file, functions/, ...) so the
@@ -305,6 +306,10 @@ export default function sveltiaPages(options: SveltiaPagesOptions): AstroIntegra
                     logger.warn(
                         `extraConfig key "${key}" overrides the generated value.`,
                     );
+                }
+
+                for (const warning of warnings) {
+                    logger.warn(`${LOG_PREFIX} ${warning}`);
                 }
 
                 cmsConfig = generated;

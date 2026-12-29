@@ -10,6 +10,45 @@ section below.
 
 ---
 
+## 0.7.1
+
+### Changed
+
+- **Pinned Sveltia CMS upgraded to `5.26.2`** in `package.json`,
+  `DEFAULT_SVELTIA_VERSION`, `pnpm-workspace.yaml`, `docs/compatibility.md` and
+  both READMEs. Freshly generated admin pages no longer show the
+  "A new version (5.26.2) is available" notice.
+
+### Added
+
+- **Build-time Sveltia configuration compatibility check** (`src/config-compat.ts`).
+  `buildCmsConfig()` now validates the final config, including `extraConfig`,
+  collections, collection files, singletons and collection groups:
+    - Options removed in Sveltia CMS 5.0 (`save_all_locales`,
+      `omit_default_locale_from_filename`, `structure: multiple_folders_i18n_root`,
+      `automatic_deployments`, collection `slug_length`, `yaml_quote`,
+      `{{fields._slug}}` slug tags) now abort the build with the exact option
+      path, replacement and migration link instead of failing in the browser with
+      "Errors found in configuration".
+    - Unknown top-level keys (`locale`, `site_name`, `search`, `local_backend`)
+      and deprecated `logo_url` emit build warnings naming the concrete fix
+      (`app_title`, browser-driven locale, `logo.src`, …).
+    - Projects explicitly pinned to a 0.x `sveltiaVersion` are allowed to keep
+      pre-5.0 options.
+- Both READMEs now document the `connect-src data:` / `blob:` CSP directives
+  required by Sveltia 5's inline default logo and generated PWA manifest.
+
+### Notes
+
+- Browser extension logs (Immersive Translate, Chrome Built-In AI), PWA
+  `beforeinstallpromptevent` warnings and user-cancelled OAuth
+  (`AbortError: Authentication aborted`) are unrelated to this package.
+  A `404` on `/admin/config.yml` means the host did not deploy
+  `dist/admin/config.yml` — some hosts then 301 the extensionless path to a
+  trailing slash — so inspect the deployment output.
+
+---
+
 ## 0.7.0
 
 ### Fixed

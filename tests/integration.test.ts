@@ -98,7 +98,7 @@ describe("sveltiaPages — astro:config:setup", () => {
         const integration = sveltiaPages({
             ...baseOptions,
             appTitle: "My CMS",
-            extraConfig: { app_title: "Other CMS", something_new: 1 },
+            extraConfig: { app_title: "Other CMS", display_url: "https://example.com" },
         });
         const logger = makeLogger();
 

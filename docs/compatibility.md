@@ -1,6 +1,6 @@
 # Compatibility matrix
 
-This matrix describes **astro-sveltia-pages 0.7.0**. The workspace baseline is Astro **7.0.0** (declared peer floor) / **7.4.x** (workspace), Sveltia CMS **5.26.0** (pinned), Node **22**, and pnpm **11.10.0**.
+This matrix describes **astro-sveltia-pages 0.7.1**. The workspace baseline is Astro **7.0.0** (declared peer floor) / **7.4.x** (workspace), Sveltia CMS **5.26.2** (pinned), Node **22**, and pnpm **11.10.0**.
 
 Status meanings:
 
@@ -59,7 +59,7 @@ Collections can opt out of global i18n with `i18n: false` or `i18n: { initial_lo
 | ----------------------------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | `/admin/index.html` + `/admin/config.yml` | Verified | Written into the build output at build time (`dist/admin/`); the config carries a YAML schema hint.                                      |
 | Cloudflare R2 external media library      | Verified | `r2` option generates `media_libraries.cloudflare_r2`; the secret key is entered in the CMS UI, never written to disk.                   |
-| Sveltia CMS version                       | Verified | Pinned to `5.26.0` by default; override with `sveltiaVersion`. Upgrades are a reviewed change, not an automatic one.                     |
+| Sveltia CMS version                       | Verified | Pinned to `5.26.2` by default; override with `sveltiaVersion`. Upgrades are a reviewed change, not an automatic one.                     |
 | `init:i18n --check` dogfood gate          | Verified | The committed workflow/glossary/remap stamps must match `I18N_TEMPLATE_VERSION`; a version bump without regenerating templates fails CI. |
 
 ## Validation boundaries

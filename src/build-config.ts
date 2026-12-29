@@ -1,5 +1,6 @@
 import type { CmsConfig } from "@sveltia/cms";
 
+import { assertSveltiaConfigCompatible } from "./config-compat.js";
 import { LOG_PREFIX, type SveltiaPagesOptions } from "./options.js";
 
 export const DEFAULT_MEDIA_FOLDER = "public/images";
@@ -12,7 +13,7 @@ export const DEFAULT_BACKEND_NAME = "github";
  * drift. Previously `"latest"`, which pulled untested releases at build time
  * and was not reproducible.
  */
-export const DEFAULT_SVELTIA_VERSION = "5.26.0";
+export const DEFAULT_SVELTIA_VERSION = "5.26.2";
 
 /**
  * Maps first-class integration options to their canonical Sveltia config keys.
@@ -43,6 +44,8 @@ export type BuildCmsConfigResult = {
      * the final config key order. Pure data — callers decide how to report.
      */
     conflicts: string[];
+    /** Unknown or deprecated options Sveltia ignores at runtime. */
+    warnings: string[];
 };
 
 function toOrigin(site: string | URL): string {
@@ -198,5 +201,10 @@ export function buildCmsConfig(
             extraConfig[key] !== undefined,
     );
 
-    return { config: config as CmsConfig, conflicts };
+    const warnings = assertSveltiaConfigCompatible(
+        config,
+        options.sveltiaVersion ?? DEFAULT_SVELTIA_VERSION,
+    );
+
+    return { config: config as CmsConfig, conflicts, warnings };
 }
