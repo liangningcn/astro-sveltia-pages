@@ -91,7 +91,7 @@ function containsRemovedSlugTag(value: unknown): boolean {
  * debugging an empty CMS admin page in production.
  *
  * @param config Generated CMS configuration.
- * @param sveltiaVersion Pinned Sveltia CMS version (e.g. `5.26.2` or `0.270.0`).
+ * @param sveltiaVersion Pinned Sveltia CMS version (e.g. `5.27.1` or `0.270.0`).
  */
 export function checkSveltiaConfigCompatibility(
     config: Record<string, unknown>,

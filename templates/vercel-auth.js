@@ -553,9 +553,32 @@ function jsonResponse(body, status) {
         headers: { "Content-Type": "application/json", ...NO_STORE_HEADERS },
     });
 }
+/**
+ * CSP of the token handover page.
+ *
+ * The page hands the token over with an inline `<script>`, so the response
+ * must carry a CSP that lets that script run. Sites often wrap this handler
+ * to add security headers "only when missing"; without an explicit CSP here
+ * such a wrapper adds `default-src 'none'`, the browser blocks the inline
+ * script, the token never reaches the CMS and the sign-in ends with
+ * "Authentication aborted" once the popup is closed. The page loads nothing
+ * but its own inline script and style, and is never cached.
+ */
+var SUCCESS_PAGE_CSP = [
+    "default-src 'none'",
+    "script-src 'unsafe-inline'",
+    "style-src 'unsafe-inline'",
+    "frame-ancestors 'none'",
+    "base-uri 'none'",
+    "form-action 'none'",
+].join("; ");
 function htmlResponse(html) {
     return new Response(html, {
-        headers: { "Content-Type": "text/html; charset=utf-8", ...NO_STORE_HEADERS },
+        headers: {
+            "Content-Type": "text/html; charset=utf-8",
+            "Content-Security-Policy": SUCCESS_PAGE_CSP,
+            ...NO_STORE_HEADERS,
+        },
     });
 }
 /**

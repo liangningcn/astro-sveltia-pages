@@ -8,6 +8,18 @@ English documentation: [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
+## 0.7.2
+
+### 修复
+
+- **给 OAuth 端点包了一层安全头的站点，GitHub 登录不再中止。** 令牌回传页依靠内联脚本工作，现在响应自带 `Content-Security-Policy`（`default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline' …`）。此前"只补缺失头"的包装器会给它套上 `default-src 'none'`，浏览器拦掉脚本，令牌到不了 CMS，弹窗关闭后登录以 `Authentication aborted` 结束。
+
+### 变更
+
+- **固定 Sveltia CMS 升级到 `5.27.1`**：同步 `package.json`、`pnpm-workspace.yaml`、`DEFAULT_SVELTIA_VERSION` 与文档，消除 "A new version (5.27.1) is available" 提示。5.27.1 仅更新多语言文案，无需调整任何配置。
+
+---
+
 ## 0.7.1
 
 ### 变更

@@ -4,7 +4,7 @@ import { buildCmsConfig } from "../src/build-config.ts";
 import { checkSveltiaConfigCompatibility } from "../src/config-compat.ts";
 import type { SveltiaPagesOptions } from "../src/options.ts";
 
-const VERSION = "5.26.2";
+const VERSION = "5.27.1";
 
 const baseOptions: SveltiaPagesOptions = {
     repo: "owner/repo",

@@ -79,7 +79,7 @@
 
 - 来源:`.github/workflows/compatibility.yml`,每周 cron,矩阵 Node 24/26 × npm/pnpm,检查 peer 范围内最新 Astro,以及从 npm `latest` 全新安装 + 最新 Sveltia(明确标注这是定时探针,**不是**某次 PR 产物的证据)。
 - 本 fork 现状:无定时任务。
-- 借鉴点:本 fork 已固定 `@sveltia/cms 5.26.2`(0.6.8 起固定 5.x);定时探针能及早暴露版本组合问题。
+- 借鉴点:本 fork 已固定 `@sveltia/cms 5.27.1`(0.6.8 起固定 5.x);定时探针能及早暴露版本组合问题。
 
 ### 9. 每周依赖更新自动开 PR(dependency-updates.yml)
 
@@ -110,7 +110,7 @@
 ## 不建议照搬的部分
 
 - **loader 存储校验的具体实现**:原项目明确不支持 `filter`/`index_file`/自定义 `value_field`,而本 fork 的 `raw-loader` 定位不同,照搬会缩小能力范围。只借鉴"显式报错"原则。
-- **Sveltia 5 相关特定逻辑**:本 fork 0.6.8 起已固定 `@sveltia/cms 5.x`（现为 5.26.2）并完成迁移,引入后续 5.x 破坏性变更仍需单独评估。
+- **Sveltia 5 相关特定逻辑**:本 fork 0.6.8 起已固定 `@sveltia/cms 5.x`（现为 5.27.1）并完成迁移,引入后续 5.x 破坏性变更仍需单独评估。
 - **整套 browser 自动化**:投入大,本 fork OAuth/R2 场景难以无凭证覆盖,先做 fixtures 字节回归即可。
 
 ---

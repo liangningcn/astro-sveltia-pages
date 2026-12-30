@@ -10,6 +10,18 @@ section below.
 
 ---
 
+## 0.7.2
+
+### Fixed
+
+- **GitHub sign-in no longer aborts on sites that wrap the OAuth endpoint with security headers.** The token handover page runs an inline script; it now ships its own `Content-Security-Policy` (`default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline' …`). A wrapper that adds headers only when missing used to apply `default-src 'none'`, the browser blocked the script, the token never reached the CMS and the sign-in ended with `Authentication aborted` once the popup was closed.
+
+### Changed
+
+- **Pinned Sveltia CMS upgraded to `5.27.1`** in `package.json`, `pnpm-workspace.yaml`, `DEFAULT_SVELTIA_VERSION` and the docs, which removes the "A new version (5.27.1) is available" notice. 5.27.1 only updates localizations; no configuration changes are required.
+
+---
+
 ## 0.7.1
 
 ### Changed

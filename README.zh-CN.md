@@ -122,7 +122,7 @@ astro build
 | `appTitle`          | `string`                                                                    | `"Sveltia CMS"`        | 浏览器标签 / 登录页标题。                                                                                                                                                  |
 | `logo`              | `{ src, ... }`                                                              | —                      | CMS 徽标，转发为 `logo`。                                                                                                                                                  |
 | `backendName`       | `string`                                                                    | `"github"`             | Git 后端名称。                                                                                                                                                             |
-| `sveltiaVersion`    | `string`                                                                    | `"5.26.2"`             | 从 unpkg 加载的 Sveltia 版本，**已锁定**以保证可复现（此前为 `"latest"`）。仅在有意升级时覆盖。                                                                            |
+| `sveltiaVersion`    | `string`                                                                    | `"5.27.1"`             | 从 unpkg 加载的 Sveltia 版本，**已锁定**以保证可复现（此前为 `"latest"`）。仅在有意升级时覆盖。                                                                            |
 | `extraConfig`       | `object`                                                                    | —                      | 逃生通道，浅合并进生成的配置。与生成值冲突的键会覆盖生成值，并对每个冲突键输出一条警告。                                                                                   |
 | `platform`          | `"cloudflare" \| "workers" \| "edgeone" \| "vercel" \| "netlify" \| "deno"` | 自动判定               | OAuth 代理的部署平台。仅影响 `astro build` 结束时输出的部署提示；产物由 `astro-sveltia-pages init` 生成，省略 `--platform` 时自动判定（见[平台自动判定](#平台自动判定)）。 |
 | `singletons`        | `unknown[]`                                                                 | —                      | 单文件配置，转发为 `singletons`。                                                                                                                                          |
@@ -149,14 +149,14 @@ astro build
 
 - 自 Sveltia v0.105.0 起，Markdown widget 的预览净化（`sanitize_preview`）默认值为 `true`，以防御 XSS。若你依赖在预览中渲染原始 HTML，请在字段上显式设置 `sanitize_preview: false`。
 - Sveltia 已废弃集合级 `slug_length`（改用全局 `slug: { maxlength }`）与顶层 `logo_url` 键（改用 `logo: { src }` —— 本包的 `logoUrl` 选项已转发到新键）。
-- **Sveltia 5.0 已移除** `save_all_locales`、`omit_default_locale_from_filename`、`multiple_folders_i18n_root`、`automatic_deployments`、`yaml_quote`、集合级 `slug_length` 与 `{{fields._slug}}`，继续使用会直接报配置错误；对应替代为 `initial_locales`、`omit_default_locale_from_file_path`、`multiple_root_folders`、`skip_ci`、`output.yaml.quote`、全局 `slug.maxlength` 与 `slug: { editable: true }`。本包默认 `sveltiaVersion` 已升至 `5.26.2`；若通过 `sveltiaVersion` 继续锁定旧版 CMS，上述旧选项仍可用。
+- **Sveltia 5.0 已移除** `save_all_locales`、`omit_default_locale_from_filename`、`multiple_folders_i18n_root`、`automatic_deployments`、`yaml_quote`、集合级 `slug_length` 与 `{{fields._slug}}`，继续使用会直接报配置错误；对应替代为 `initial_locales`、`omit_default_locale_from_file_path`、`multiple_root_folders`、`skip_ci`、`output.yaml.quote`、全局 `slug.maxlength` 与 `slug: { editable: true }`。本包默认 `sveltiaVersion` 已升至 `5.27.1`；若通过 `sveltiaVersion` 继续锁定旧版 CMS，上述旧选项仍可用。
 - **构建期配置门禁（0.7.1）：** `sveltia()` 在写出 `admin/` 前校验生成的配置。Sveltia 5 已移除的选项会让构建直接失败，并指出具体路径与替代写法；`locale`、`site_name` 等未定义顶层键与废弃的 `logo_url` 输出警告。需要保留旧选项时显式设置 `sveltiaVersion: "0.270.0"`。
 
 ### 身份认证（GitHub OAuth）
 
 本包不自行托管 OAuth 端点，而是直接提供真实部署所用的边缘函数。OAuth 逻辑（state 签名、令牌交换、`postMessage` 回传）与平台无关，只有运行时访问器不同，因此同一套实现可在 Cloudflare Pages、Cloudflare Workers、EdgeOne Pages、Vercel、Netlify 与 Deno Deploy 上运行。`init` 命令会复制对应部署平台的模板：可传入 `--platform`，也可省略该参数让 `init` 根据项目自动判定（见[平台自动判定](#平台自动判定)）。Cloudflare Pages、Cloudflare Workers 与 EdgeOne 共用同一个运行时适配器。
 
-> **安全说明：** 自 0.3.0 起，GitHub 令牌**仅**回传至配置的 `CMS_ORIGIN`（`https`，本地开发可为 `http://localhost`）—— 绝不会回传至 `"*"`。打开认证弹窗的攻击页面无法接收该令牌。接收方 CMS 仍须校验 `event.origin === CMS_ORIGIN`。`CMS_ORIGIN` 为**必填**项；缺失或无效时认证端点返回 `500`。
+> **安全说明：** 自 0.3.0 起，GitHub 令牌**仅**回传至配置的 `CMS_ORIGIN`（`https`，本地开发可为 `http://localhost`）—— 绝不会回传至 `"*"`。打开认证弹窗的攻击页面无法接收该令牌。接收方 CMS 仍须校验 `event.origin === CMS_ORIGIN`。`CMS_ORIGIN` 为**必填**项；缺失或无效时认证端点返回 `500`。自 0.7.2 起，令牌回传页自带放行其内联脚本的 `Content-Security-Policy`，“只补缺失头”的安全头包装器（例如补 `default-src 'none'`）不会再导致登录失败。
 
 #### Cloudflare Pages
 

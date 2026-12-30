@@ -220,8 +220,8 @@ importers:
   .:
     dependencies:
       '@sveltia/cms':
-        specifier: 5.26.2
-        version: 5.26.2
+        specifier: 5.27.1
+        version: 5.27.1
       js-yaml:
         specifier: ^4.3.2
         version: 4.3.2
@@ -1917,8 +1917,8 @@ packages:
   '@standard-schema/spec@1.1.0':
     resolution: {integrity: sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w==}
 
-  '@sveltia/cms@5.26.2':
-    resolution: {integrity: sha512-TRDnYr1SoACHhDctuCw0dt13LUBqsjdwWO2pSSRNYBTBa9BdpWn2WZGrxl/ewYOYbrHEr45UJtsXaPEJjtoYfQ==}
+  '@sveltia/cms@5.27.1':
+    resolution: {integrity: sha512-g/3Xm4E4xxPY22sW/8awxJTscniYbsDZP7ajV92JGKcmPc5G5bgaSUpNQo2bVXnt27aukFyAnGD8kiMEE/26zQ==}
     peerDependencies:
       '@types/react': ^19.3.4
     peerDependenciesMeta:
@@ -4480,7 +4480,7 @@ snapshots:
 
   '@standard-schema/spec@1.1.0': {}
 
-  '@sveltia/cms@5.26.2':
+  '@sveltia/cms@5.27.1':
     dependencies:
       '@shikijs/langs': 4.8.2
       '@shikijs/themes': 4.8.2

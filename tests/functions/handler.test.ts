@@ -192,6 +192,36 @@ describe.each(PLATFORMS)("createAuthHandler ($name)", ({ adapter, createContext 
         expect(html).not.toContain('postMessage(message, "*")');
     });
 
+    it("ships a CSP that keeps the inline handover script runnable", async () => {
+        const state = signState(CLIENT_SECRET, NOW);
+        const context = createContext(
+            `https://example.com/auth?code=oauth-code&state=${encodeURIComponent(state)}`,
+            {
+                env: {
+                    SITE_URL: "https://example.com",
+                    CMS_ORIGIN: "https://example.com",
+                },
+            },
+        );
+        const response = await handler(context);
+        const csp = response.headers.get("content-security-policy") ?? "";
+        const directives = new Map(
+            csp.split(";").map((part) => {
+                const [name, ...value] = part.trim().split(/\s+/);
+                return [name, value] as const;
+            }),
+        );
+
+        // The page only runs its own inline script and style: the policy must
+        // allow both, and a wrapper that adds headers "when missing" must find
+        // the CSP already present so it cannot replace it with `default-src
+        // 'none'` (which blocks the script and aborts the sign-in).
+        expect(directives.get("script-src")).toEqual(["'unsafe-inline'"]);
+        expect(directives.get("style-src")).toEqual(["'unsafe-inline'"]);
+        expect(directives.get("frame-ancestors")).toEqual(["'none'"]);
+        expect(response.headers.get("cache-control")).toBe("no-store");
+    });
+
     it("escapes script-breaking characters (including U+2028/U+2029) in the token", async () => {
         const dangerousToken = 'tok<>&\u2028\u2029"';
         const escapingHandler = createAuthHandler({
