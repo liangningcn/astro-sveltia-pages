@@ -5,10 +5,17 @@ import type { CmsConfig, EntryCollection } from "@sveltia/cms";
 
 import { isSupportedCollection } from "./config.js";
 
-/** Persist the CMS config for the content loader's name-based lookup. */
+/** Inputs required to reproduce `admin/index.html` byte-for-byte. */
+export type AdminFilesMeta = { appTitle: string; sveltiaVersion: string };
+
+/**
+ * Persists the CMS config for the content loader's name-based lookup, plus the
+ * metadata needed by `astro-sveltia-pages eject` to reproduce `admin/index.html`.
+ */
 export function writeConfigToDisk(
     createCodegenDir: () => URL,
     userConfig: CmsConfig,
+    meta?: AdminFilesMeta,
 ): void {
     const codegenDir = createCodegenDir();
 
@@ -16,6 +23,12 @@ export function writeConfigToDisk(
         fileURLToPath(new URL("config.json", codegenDir)),
         JSON.stringify(userConfig),
     );
+    if (meta) {
+        writeFileSync(
+            fileURLToPath(new URL("meta.json", codegenDir)),
+            JSON.stringify(meta),
+        );
+    }
 }
 
 function getCollectionNames(config: CmsConfig): string[] {

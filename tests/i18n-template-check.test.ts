@@ -46,12 +46,31 @@ function writeGenerated(cwd: string, version: string | null): void {
 }
 
 describe("i18n template version source of truth", () => {
-    it("matches the package version in package.json", () => {
-        const pkg = JSON.parse(
-            readFileSync(new URL("../package.json", import.meta.url), "utf-8"),
-        ) as { version: string };
+    it("is independent of the package version", () => {
+        // Core releases must not invalidate committed i18n snapshots, so the
+        // template version must never be derived from package.json.
+        const source = readFileSync(
+            new URL("../src/i18n-template-check.ts", import.meta.url),
+            "utf-8",
+        );
 
-        expect(I18N_TEMPLATE_VERSION).toBe(pkg.version);
+        expect(source).not.toContain("package.json");
+        expect(I18N_TEMPLATE_VERSION).toMatch(/^\d+(?:\.\d+)*$/);
+    });
+
+    it("is referenced by every shipped i18n template", () => {
+        const dir = new URL("../templates/i18n/", import.meta.url);
+
+        for (const file of [
+            "i18n-translate.yml",
+            "glossary.md",
+            "remap-translations.sh",
+        ]) {
+            const content = readFileSync(new URL(file, dir), "utf-8");
+
+            expect(content).toContain(I18N_TEMPLATE_MARKER);
+            expect(content).toContain("__TEMPLATE_VERSION__");
+        }
     });
 
     it("compares dotted numeric versions", () => {

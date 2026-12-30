@@ -16,6 +16,7 @@ Sveltia CMS 与 Astro 深度集成，**无需手写任何 CMS 配置**。专为 
 - [构建产物](#构建产物)
 - [配置](#配置)
     - [配置项参考](#配置项参考)
+    - [退出自动生成（eject）](#退出自动生成eject)
     - [身份认证（GitHub OAuth）](#身份认证github-oauth)
     - [Cloudflare R2 媒体存储](#cloudflare-r2-媒体存储)
 - [Content Loader](#content-loader)
@@ -151,6 +152,20 @@ astro build
 - Sveltia 已废弃集合级 `slug_length`（改用全局 `slug: { maxlength }`）与顶层 `logo_url` 键（改用 `logo: { src }` —— 本包的 `logoUrl` 选项已转发到新键）。
 - **Sveltia 5.0 已移除** `save_all_locales`、`omit_default_locale_from_filename`、`multiple_folders_i18n_root`、`automatic_deployments`、`yaml_quote`、集合级 `slug_length` 与 `{{fields._slug}}`，继续使用会直接报配置错误；对应替代为 `initial_locales`、`omit_default_locale_from_file_path`、`multiple_root_folders`、`skip_ci`、`output.yaml.quote`、全局 `slug.maxlength` 与 `slug: { editable: true }`。本包默认 `sveltiaVersion` 已升至 `5.27.1`；若通过 `sveltiaVersion` 继续锁定旧版 CMS，上述旧选项仍可用。
 - **构建期配置门禁（0.7.1）：** `sveltia()` 在写出 `admin/` 前校验生成的配置。Sveltia 5 已移除的选项会让构建直接失败，并指出具体路径与替代写法；`locale`、`site_name` 等未定义顶层键与废弃的 `logo_url` 输出警告。需要保留旧选项时显式设置 `sveltiaVersion: "0.270.0"`。
+
+### 退出自动生成（eject）
+
+需要深度定制 Sveltia 配置，或想先看清生成结果时，`eject` 会把 `public/admin/config.yml` 与 `public/admin/index.html` 的可编辑副本写入仓库：
+
+```bash
+pnpm exec astro-sveltia-pages eject --dry-run   # 只打印内容，不写盘
+pnpm exec astro-sveltia-pages eject             # 目标已存在则拒绝
+pnpm exec astro-sveltia-pages eject --force     # 覆盖已有文件
+```
+
+命令读取 `astro build` 写出的权威产物 `.astro/integrations/astro-sveltia-pages/config.json` 与构建元数据，因此产出与 `dist/admin/` **逐字节一致**。请先运行一次 `astro build`；若元数据缺失，需显式传入 `--app-title` 与 `--sveltia-version`，不会静默套用默认值。
+
+**eject 后必须从 `astro.config` 移除 `sveltia()` 集成**，否则下次 `astro build` 会在 `astro:build:done` 阶段覆盖 `public/admin/` 的同名文件。如需恢复自动生成，删除这两个文件并重新加入集成即可。`init:i18n` 仍会把 `public/admin/config.yml` 识别为配置候选。
 
 ### 身份认证（GitHub OAuth）
 
@@ -453,6 +468,27 @@ export default {
 
 更底层的组成部分 —— 平台适配器（`cloudflareAdapter`、`edgeoneAdapter`、`vercelAdapter`、`netlifyAdapter`、`denoAdapter`、`autoAdapter`、`detectAdapter`）、加密辅助函数（`hmacSha256Hex`、`timingSafeEqual`）、`createRateLimiter()` 与 `normalizeContext()` —— 位于 `astro-sveltia-pages/functions/internal`。它们**不属于**稳定 API，可能在任意版本中变动；仅当你需要构建自定义适配器或处理器时才导入它们。
 
+#### 无可信客户端 IP 平台的限流
+
+认证处理器按平台解析出的客户端 IP 限流（每分钟 30 次，按 isolate 内存计数，尽力而为）。Deno Deploy 没有可信 IP —— `x-forwarded-for` 可由客户端伪造；EdgeOne 在缺少 `request.eo.clientIp` 时会退化为所有请求共享的 `unknown` 桶。`astro-sveltia-pages init --platform deno` / `--platform edgeone` 会显式打印该风险。
+
+自行托管 `createAuthHandler` 时，可以指定替代分桶维度或收紧未知桶：
+
+```ts
+import { createAuthHandler } from "astro-sveltia-pages/functions";
+
+const handler = createAuthHandler({
+    rateLimit: {
+        limit: 30,
+        windowMs: 60_000,
+        keyResolver: (request) => request.headers.get("x-api-key") ?? "unknown",
+        unknownBucketLimit: 5, // "unknown" 键使用独立、更严格的桶
+    },
+});
+```
+
+`unknownBucketLimit` 默认等于 `limit`，未配置时行为完全不变；配置更小的值后，unknown 键使用独立计数器，不再占用具名客户端的额度。**此选项仅在自己控制的 handler 中生效** —— 已复制到项目的 `auth.js` / `serve.js` 是静态文件，需要重跑 `init` 或替换为自己的入口。
+
 ### Cloudflare R2 媒体存储
 
 传入 `r2` 配置项以生成 Sveltia 的外部媒体库配置（`media_libraries.cloudflare_r2`）。四个字段均为必填，并在启动时校验：
@@ -612,6 +648,8 @@ const snippets = defineCollection({ loader: sveltiaLoader("snippets") });
 - 关联（relations）被转换为 Astro 引用，前提是存储值与目标条目 ID 匹配且 CMS 集合名称与 Astro 集合键匹配。不会解析自定义的 `value_field` 映射。
 - 除 `multiple_folders` 之外的 i18n 结构均不支持。
 
+不支持的形态会携带稳定错误码（`E_UNSUPPORTED_COLLECTION_SHAPE`、`E_JSON_FRONTMATTER_FORMAT`、`E_UNEXPANDED_LOCALE_PLACEHOLDER`、`E_LOCALE_ON_FILE_COLLECTION`、`E_RAW_FORMAT_ON_FILE_COLLECTION`、`E_UNSUPPORTED_I18N_STRUCTURE`、`E_MISSING_LOCALE` 等），信息包含检测到的形态、具体替代方案与本节链接。若 relation 字段使用 Sveltia 5 的自定义 `value_field`（非 `id`），loader 会打印一次 `W_RELATION_VALUE_FIELD` 警告：存储值仍会按目标条目 ID 处理。
+
 ## 使用指南
 
 ### 多语言（i18n）
@@ -691,6 +729,8 @@ sveltia({
 - 若某个集合在 CMS 配置中设置了 `i18n: false`，它会退出本地化，无论全局 i18n 设置如何都从根文件夹加载。
 
 ### 自动翻译（i18n-translate）
+
+写入仓库的三份文件带的是**独立于包版本的 i18n 模板版本号**。升级 `astro-sveltia-pages` 不会再让工作流被判为过期，除非 i18n 模板本身发生变化；`init:i18n --check` 仅在模板版本真正前进（或文件缺失/无版本标记）时失败。
 
 当 CMS 只维护英文源文件（见下方的 Sveltia 设置）后，即可让 CI 自动翻译其它所有语言。本包内置一套基于
 [`pelikhan/action-continuous-translation`](https://github.com/pelikhan/action-continuous-translation)（由 DeepSeek 驱动）的现成工作流，外加术语表与回写脚本；`init:i18n` 命令可一键接入，无需手工改路径。

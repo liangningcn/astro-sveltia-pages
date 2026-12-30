@@ -8,6 +8,8 @@ import type {
     I18nOptions,
 } from "@sveltia/cms";
 
+import { LOADER_ERROR_CODES, loaderError } from "./loader-errors.js";
+
 const CONFIG_PATH = ".astro/integrations/astro-sveltia-pages/config.json";
 
 export type FolderCollection = EntryCollection & { folder: string };
@@ -59,9 +61,11 @@ export function readCmsConfig(root?: URL | string): CmsConfig {
         const raw = readFileSync(configPath, "utf-8");
         const parsed: unknown = JSON.parse(raw);
         if (typeof parsed !== "object" || parsed === null) {
-            throw new Error(
-                `[sveltiaLoader] CMS config at ${configPath} is not a valid JSON object ` +
+            throw loaderError(
+                LOADER_ERROR_CODES.INVALID_CMS_CONFIG,
+                `CMS config at ${configPath} is not a valid JSON object ` +
                     `(got ${parsed === null ? "null" : typeof parsed}).`,
+                "Run `astro build` to regenerate it, or check the integration options.",
             );
         }
         return parsed as CmsConfig;
@@ -69,9 +73,10 @@ export function readCmsConfig(root?: URL | string): CmsConfig {
         if (err instanceof Error && err.message.startsWith("[sveltiaLoader]")) {
             throw err;
         }
-        throw new Error(
-            `[sveltiaLoader] Could not read CMS config from ${configPath}. ` +
-                `Make sure the astro-sveltia-pages integration is added to your astro.config.mjs.`,
+        throw loaderError(
+            LOADER_ERROR_CODES.MISSING_CMS_CONFIG,
+            `Could not read CMS config from ${configPath}.`,
+            "Make sure the astro-sveltia-pages integration is added to your astro.config.mjs.",
             { cause: err },
         );
     }
@@ -98,17 +103,18 @@ export function resolveCollection(config: CmsConfig, name: string): EntryCollect
             .filter((c): c is EntryCollection | FileCollection => "name" in c)
             .map((c) => c.name);
         const list = available.length > 0 ? available.join(", ") : "(none)";
-        throw new Error(
-            `[sveltiaLoader] Collection "${name}" not found in CMS config. ` +
-                `Available collections: ${list}`,
+        throw loaderError(
+            LOADER_ERROR_CODES.COLLECTION_NOT_FOUND,
+            `Collection "${name}" not found in CMS config. Available collections: ${list}.`,
+            "Add the collection to sveltia({ collections }) or check the collection name.",
         );
     }
 
     if (!isSupportedCollection(match)) {
-        throw new Error(
-            `[sveltiaLoader] Collection "${name}" is not a supported entry collection. ` +
-                `Only entry collections with a "folder" or "file" and a "fields" array ` +
-                `are supported by sveltiaLoader.`,
+        throw loaderError(
+            LOADER_ERROR_CODES.UNSUPPORTED_COLLECTION_SHAPE,
+            `Collection "${name}" is not a supported entry collection.`,
+            'Only entry collections with a "folder" or "file" and a "fields" array are supported by sveltiaLoader; assets, file collections and collection dividers are loaded by Sveltia CMS, not by this loader.',
         );
     }
 

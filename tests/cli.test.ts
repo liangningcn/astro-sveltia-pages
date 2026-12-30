@@ -31,7 +31,9 @@ const PACKAGE_VERSION = (
 // The symlink group spawns dist/cli.mjs. A stale build must not be tested as
 // if it were current code (that produced 3 confusing failures before).
 const CLI_SOURCES = [
+    "../src/admin-files.ts",
     "../src/cli.ts",
+    "../src/codegen.ts",
     "../src/detect-platform.ts",
     "../src/i18n-config.ts",
     "../src/i18n-template-check.ts",
@@ -366,6 +368,31 @@ describe("init — EdgeOne Pages", () => {
 
         expect(existsSync(join(cwd, "serve.js"))).toBe(true);
         expect(existsSync(join(cwd, "functions", "auth.js"))).toBe(false);
+    });
+
+    it("warns about untrusted client IP on Deno Deploy and EdgeOne", () => {
+        const denoCwd = makeTempDir();
+        const deno = captureConsole();
+
+        try {
+            runInit(["--platform", "deno"], denoCwd);
+        } finally {
+            deno.restore();
+        }
+
+        expect(deno.log.join("\n")).toContain("x-forwarded-for");
+        expect(deno.log.join("\n")).toContain("unknownBucketLimit");
+
+        const edgeoneCwd = makeTempDir();
+        const edgeone = captureConsole();
+
+        try {
+            runInit(["--platform", "edgeone"], edgeoneCwd);
+        } finally {
+            edgeone.restore();
+        }
+
+        expect(edgeone.log.join("\n")).toContain("unknownBucketLimit");
     });
 
     it("documents the Vercel dashboard in .env.example", () => {

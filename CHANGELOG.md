@@ -10,6 +10,20 @@ section below.
 
 ---
 
+## 0.8.0
+
+### Added
+
+- **`astro-sveltia-pages eject` and `--dry-run`.** `eject` reads the authoritative `.astro/integrations/astro-sveltia-pages/config.json` and build metadata (`meta.json`) written by `astro build`, producing editable `public/admin/config.yml` and `public/admin/index.html` **byte-for-byte identical** to the generated output. `--dry-run` prints both files without writing; existing targets are refused unless `--force`. After ejecting, remove `sveltia()` from `astro.config` so `astro:build:done` does not overwrite `public/admin/`.
+- **Custom rate-limit bucket keys and a stricter unknown bucket.** `createAuthHandler`'s `rateLimit` now accepts `keyResolver(request, context)` and `unknownBucketLimit`. The latter enables a separate, tighter limiter for `unknown` keys on platforms without a trusted client IP; omitting it preserves the existing behaviour. `init --platform deno` / `--platform edgeone` now prints an explicit IP-trust warning.
+
+### Changed
+
+- **The i18n template version is now independent of the package version.** Core releases no longer mark committed `init:i18n` snapshots as stale; `init:i18n --check` only fails when the i18n templates themselves change. The template version stays at `0.7.3`, so existing stamps need no migration.
+- **Structured loader errors.** Unsupported collection shapes now report stable `E_...` codes with the detected shape, a concrete replacement and a docs link. Custom Sveltia 5 relation `value_field` values emit a one-time `W_RELATION_VALUE_FIELD` warning.
+
+---
+
 ## 0.7.3
 
 ### Fixed

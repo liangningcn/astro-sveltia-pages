@@ -8,6 +8,20 @@ English documentation: [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
+## 0.8.0
+
+### 新增
+
+- **`astro-sveltia-pages eject` 与 `--dry-run`。** `eject` 读取 `astro build` 写出的权威配置 `.astro/integrations/astro-sveltia-pages/config.json` 与构建元数据（`meta.json`），生成与集成输出**逐字节一致**的可编辑 `public/admin/config.yml` 与 `public/admin/index.html`。`--dry-run` 只打印不写盘；目标已存在时默认拒绝，需 `--force` 覆盖。eject 后必须从 `astro.config` 移除 `sveltia()` 集成，否则 `astro:build:done` 会覆盖 `public/admin/`。
+- **可自定义限流分桶维度与更严格的 unknown 桶。** `createAuthHandler` 的 `rateLimit` 新增 `keyResolver(request, context)` 与 `unknownBucketLimit`：后者为无可信客户端 IP 平台的 `unknown` 键启用独立、更低的配额；不配置时行为与现状完全一致。`init --platform deno` / `--platform edgeone` 现在会显式打印 IP 信任风险与缓解建议。
+
+### 变更
+
+- **i18n 模板版本与包版本解耦。** 核心包发版不再让已提交的 `init:i18n` 快照被判为过期；`init:i18n --check` 仅在 i18n 模板本身变更时失败。当前模板版本仍为 `0.7.3`，已有版本标记无需迁移。
+- **Loader 错误信息结构化。** 不支持的集合形态统一携带 `E_...` 错误码、检测到的形态、具体替代方案与文档链接；Sveltia 5 relation 的自定义 `value_field` 会打印一次 `W_RELATION_VALUE_FIELD` 警告。
+
+---
+
 ## 0.7.3
 
 ### 修复

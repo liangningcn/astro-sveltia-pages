@@ -399,6 +399,66 @@ describe("createAuthHandler - rate limiting", () => {
     });
 });
 
+describe("createAuthHandler - custom rate limit keys", () => {
+    it("buckets by keyResolver instead of the platform client IP", async () => {
+        const handler = createAuthHandler({
+            adapter: cloudflareAdapter,
+            now: () => NOW,
+            rateLimit: {
+                limit: 1,
+                windowMs: 60_000,
+                keyResolver: (request) => request.headers.get("x-api-key") ?? "anon",
+            },
+            fetch: createFetchMock({ access_token: "gho_token" }),
+        });
+        const context = (key: string) =>
+            createCloudflareContext("https://example.com/auth", {
+                headers: { "x-api-key": key },
+                clientIp: "203.0.113.1",
+            });
+
+        expect((await handler(context("a"))).status).toBe(302);
+        expect((await handler(context("b"))).status).toBe(302);
+        expect((await handler(context("a"))).status).toBe(429);
+    });
+
+    it("uses a stricter separate bucket for unknown keys when configured", async () => {
+        const handler = createAuthHandler({
+            adapter: edgeoneAdapter,
+            now: () => NOW,
+            rateLimit: { limit: 3, windowMs: 60_000, unknownBucketLimit: 1 },
+            fetch: createFetchMock({ access_token: "gho_token" }),
+        });
+        const unknown = () =>
+            createEdgeOneContext("https://example.com/auth", { clientIp: "" });
+        const known = () =>
+            createEdgeOneContext("https://example.com/auth", {
+                clientIp: "203.0.113.10",
+            });
+
+        expect((await handler(known())).status).toBe(302);
+        expect((await handler(unknown())).status).toBe(302);
+        expect((await handler(unknown())).status).toBe(429);
+        // Unknown hits must not consume the named-IP bucket.
+        expect((await handler(known())).status).toBe(302);
+    });
+
+    it("keeps the shared unknown bucket when unknownBucketLimit is omitted", async () => {
+        const handler = createAuthHandler({
+            adapter: edgeoneAdapter,
+            now: () => NOW,
+            rateLimit: { limit: 2, windowMs: 60_000 },
+            fetch: createFetchMock({ access_token: "gho_token" }),
+        });
+        const unknown = () =>
+            createEdgeOneContext("https://example.com/auth", { clientIp: "" });
+
+        expect((await handler(unknown())).status).toBe(302);
+        expect((await handler(unknown())).status).toBe(302);
+        expect((await handler(unknown())).status).toBe(429);
+    });
+});
+
 describe("createAuthHandler - platform parity", () => {
     it("produces the same redirect on every platform", async () => {
         const locations = await Promise.all(

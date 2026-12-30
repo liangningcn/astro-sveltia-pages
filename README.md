@@ -16,6 +16,7 @@ Sveltia CMS, wired into Astro with **zero hand-written CMS config**. Built for C
 - [What gets generated](#what-gets-generated)
 - [Configuration](#configuration)
     - [Options reference](#options-reference)
+    - [Ejecting to manual config](#ejecting-to-manual-config)
     - [Authentication (GitHub OAuth)](#authentication-github-oauth)
     - [Cloudflare R2 Media Storage](#cloudflare-r2-media-storage)
 - [Content Loader](#content-loader)
@@ -156,6 +157,20 @@ All configuration lives in the `sveltia({ ... })` options object. The integratio
 - Sveltia deprecated collection-level `slug_length` (use the global `slug: { maxlength }`) and the top-level `logo_url` key (use `logo: { src }` — the `logoUrl` option here is already forwarded to the new key).
 - **Sveltia 5.0 removed** the deprecated `save_all_locales`, `omit_default_locale_from_filename`, `multiple_folders_i18n_root`, `automatic_deployments`, `yaml_quote`, collection `slug_length` and `{{fields._slug}}` options — a config still using them fails to load. Use `initial_locales`, `omit_default_locale_from_file_path`, `multiple_root_folders`, `skip_ci`, `output.yaml.quote`, global `slug.maxlength` and `slug: { editable: true }` respectively. This package's default `sveltiaVersion` is `5.27.1`; if you keep an older CMS version via `sveltiaVersion`, those older options still work there.
 - **Build-time compatibility gate (0.7.1):** `sveltia()` validates the generated config before writing `admin/`. Removed Sveltia 5 options abort the build with the exact option path and replacement; unknown top-level keys (`locale`, `site_name`, …) and deprecated `logo_url` emit warnings. Explicitly pin `sveltiaVersion: "0.270.0"` to keep pre-5.0 options.
+
+### Ejecting to manual config
+
+When you need deep Sveltia customization or want to inspect the exact generated output, `eject` writes editable copies of `public/admin/config.yml` and `public/admin/index.html` into your repository:
+
+```bash
+pnpm exec astro-sveltia-pages eject --dry-run   # print both files, write nothing
+pnpm exec astro-sveltia-pages eject             # refuse if targets already exist
+pnpm exec astro-sveltia-pages eject --force     # overwrite existing files
+```
+
+The command reads the authoritative `.astro/integrations/astro-sveltia-pages/config.json` plus build metadata written by `astro build`, so the output is **byte-for-byte identical** to the generated `dist/admin/` files. Run `astro build` first; if the metadata is missing, pass `--app-title` and `--sveltia-version` explicitly rather than silently falling back to defaults.
+
+**After ejecting, remove `sveltia()` from `astro.config`.** Otherwise `astro:build:done` overwrites `public/admin/` on the next build. To return to automatic generation, delete the two files and re-add the integration. `init:i18n` still recognizes `public/admin/config.yml` as a config candidate.
 
 ### Authentication (GitHub OAuth)
 
@@ -460,6 +475,27 @@ export default {
 
 The lower-level pieces — the platform adapters (`cloudflareAdapter`, `edgeoneAdapter`, `vercelAdapter`, `netlifyAdapter`, `denoAdapter`, `autoAdapter`, `detectAdapter`), the crypto helpers (`hmacSha256Hex`, `timingSafeEqual`), `createRateLimiter()` and `normalizeContext()` — live in `astro-sveltia-pages/functions/internal`. They are **not** part of the stable API and may change in any release; only import them if you need to build a custom adapter or handler.
 
+#### Rate limiting on platforms without trusted client IP
+
+The OAuth handler rate-limits by the platform-resolved client IP (30 requests / minute, per isolate, best effort). Deno Deploy has no trusted IP — `x-forwarded-for` can be forged by the client — and EdgeOne falls back to the shared `unknown` bucket when `request.eo.clientIp` is absent. `astro-sveltia-pages init --platform deno` / `--platform edgeone` prints this caveat explicitly.
+
+When self-hosting `createAuthHandler`, you can supply an alternative bucket dimension or tighten the unknown bucket:
+
+```ts
+import { createAuthHandler } from "astro-sveltia-pages/functions";
+
+const handler = createAuthHandler({
+    rateLimit: {
+        limit: 30,
+        windowMs: 60_000,
+        keyResolver: (request) => request.headers.get("x-api-key") ?? "unknown",
+        unknownBucketLimit: 5, // separate, stricter bucket for "unknown" keys
+    },
+});
+```
+
+`unknownBucketLimit` defaults to `limit`, so behaviour is unchanged unless you set it; when set lower, unknown keys get their own counter and do not consume named-client quotas. **This option only takes effect in handlers you control** — already-copied `auth.js` / `serve.js` templates are static files and must be regenerated with `init` or replaced by your own entry point.
+
 ### Cloudflare R2 Media Storage
 
 Pass the `r2` option to generate Sveltia's external media library config (`media_libraries.cloudflare_r2`). All four fields are required and validated at startup:
@@ -622,6 +658,8 @@ const snippets = defineCollection({ loader: sveltiaLoader("snippets") });
 - Relations are converted to Astro references assuming the stored value matches the target entry ID and the CMS collection name matches the Astro collection key. Custom `value_field` mappings are not resolved.
 - i18n structures other than `multiple_folders` are not supported.
 
+Unsupported shapes fail with a stable error code (`E_UNSUPPORTED_COLLECTION_SHAPE`, `E_JSON_FRONTMATTER_FORMAT`, `E_UNEXPANDED_LOCALE_PLACEHOLDER`, `E_LOCALE_ON_FILE_COLLECTION`, `E_RAW_FORMAT_ON_FILE_COLLECTION`, `E_UNSUPPORTED_I18N_STRUCTURE`, `E_MISSING_LOCALE`, …), naming what was detected, a concrete replacement and a link to this section. If a relation field uses a custom Sveltia 5 `value_field` (other than `id`), the loader prints a one-time `W_RELATION_VALUE_FIELD` warning: stored values are still treated as entry IDs.
+
 ## Guides
 
 ### Multi-language (i18n)
@@ -701,6 +739,8 @@ Every build logs the generated layout as `CMS structure: collections: products (
 - If a specific collection has `i18n: false` in its CMS config, it opts out of localization and loads from the root folder regardless of the global i18n settings.
 
 ### Automated translation (i18n-translate)
+
+The three committed files are stamped with an **i18n template version that is independent of the package version**. Upgrading `astro-sveltia-pages` no longer marks your workflow as stale unless the i18n templates themselves changed; `init:i18n --check` only fails when the template version actually advances (or a file is missing/unstamped).
 
 Once the CMS edits only the English source (see the Sveltia settings below), you can let CI translate every other locale automatically. The package ships a ready-to-use
 [`pelikhan/action-continuous-translation`](https://github.com/pelikhan/action-continuous-translation) workflow (DeepSeek-driven) plus a glossary and a remap helper, and the `init:i18n` command wires them into your repo with zero manual path editing.

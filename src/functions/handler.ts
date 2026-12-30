@@ -1,4 +1,9 @@
-import type { AdapterName, PlatformAdapter, PlatformContext } from "./adapter.js";
+import {
+    UNKNOWN_CLIENT_IP,
+    type AdapterName,
+    type PlatformAdapter,
+    type PlatformContext,
+} from "./adapter.js";
 import { adapterFor, detectAdapter } from "./detect.js";
 import {
     createRateLimiter,
@@ -270,9 +275,19 @@ export function createAuthHandler(options: AuthHandlerOptions = {}): AuthHandler
     const now = options.now ?? ((): number => Date.now());
     const fetchImpl = options.fetch ?? globalThis.fetch;
     const scope = options.scope ?? DEFAULT_SCOPE;
-    const limit =
+    const rateLimit =
         options.rateLimit === undefined ? DEFAULT_RATE_LIMIT : options.rateLimit;
-    const limiter = limit === null ? null : createRateLimiter(limit);
+    const limiter = rateLimit === null ? null : createRateLimiter(rateLimit);
+    // Separate bucket for requests whose key is `unknown`, so a single weak
+    // platform can be tightened without affecting clients with a real IP.
+    // When omitted, unknown keys share the normal limiter (backward compatible).
+    const unknownLimiter =
+        rateLimit?.unknownBucketLimit === undefined
+            ? null
+            : createRateLimiter({
+                  limit: rateLimit.unknownBucketLimit,
+                  windowMs: rateLimit.windowMs,
+              });
 
     return async function handleAuth(context: PlatformContext): Promise<Response> {
         const request = context.request;
@@ -301,10 +316,16 @@ export function createAuthHandler(options: AuthHandlerOptions = {}): AuthHandler
             );
         }
 
-        const clientIp = resolvedAdapter.getClientIp(request, context);
+        if (rateLimit && limiter) {
+            const key = rateLimit.keyResolver
+                ? rateLimit.keyResolver(request, context)
+                : resolvedAdapter.getClientIp(request, context);
+            const active =
+                key === UNKNOWN_CLIENT_IP && unknownLimiter ? unknownLimiter : limiter;
 
-        if (limiter && !limiter.hit(clientIp, now())) {
-            return jsonResponse({ error: "Too many requests" }, 429);
+            if (!active.hit(key, now())) {
+                return jsonResponse({ error: "Too many requests" }, 429);
+            }
         }
 
         const origin = resolvedAdapter.getOrigin(context, url);

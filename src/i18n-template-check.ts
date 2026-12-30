@@ -11,7 +11,17 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-/** Must match `version` in package.json (guarded by tests). */
+/**
+ * Version of the committed i18n templates, independent of the package version.
+ *
+ * Only bump this when the contents of `templates/i18n/` actually change. Core
+ * releases that touch the CMS config, loader, OAuth handler or docs must not
+ * invalidate users' committed workflow snapshots — that would force every
+ * consumer to re-run `init:i18n` after every unrelated release.
+ *
+ * Starts at `0.7.3` so repositories already stamped by the 0.7.3 templates
+ * keep passing without a one-time migration.
+ */
 export const I18N_TEMPLATE_VERSION = "0.7.3";
 
 export const I18N_TEMPLATE_MARKER = "astro-sveltia-pages i18n template v";

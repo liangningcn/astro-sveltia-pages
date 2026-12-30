@@ -11,6 +11,8 @@ import {
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { ADMIN_DIR, buildConfigYaml, buildIndexHtml } from "./admin-files.js";
+import type { AdminFilesMeta } from "./codegen.js";
 import { detectPlatform, isAstroProject } from "./detect-platform.js";
 import {
     computeTargetLangs,
@@ -372,6 +374,20 @@ ${LOG_PREFIX} Next steps:
                 `Re-run with --site-url <url> to print exact URLs next time.\n`,
         );
     }
+
+    if (platform === "deno") {
+        console.log(
+            `${LOG_PREFIX} ⚠️ Deno Deploy 不提供运行时可信客户端 IP；` +
+                `适配器回退的 x-forwarded-for 可由客户端伪造，按 IP 限流保证较弱。\n` +
+                `   建议自托管 createAuthHandler 时通过 rateLimit.keyResolver 指定可信维度，` +
+                `并用 rateLimit.unknownBucketLimit 收紧未知 IP 配额（详见 README）。\n`,
+        );
+    } else if (platform === "edgeone") {
+        console.log(
+            `${LOG_PREFIX} ⚠️ EdgeOne Pages 仅在 request.eo.clientIp 存在时提供可信 IP；` +
+                `缺失时所有请求共享 unknown 桶。建议配置 rateLimit.unknownBucketLimit 收紧该桶。\n`,
+        );
+    }
 }
 
 export function runInit(args: string[], cwd: string = process.cwd()): void {
@@ -387,6 +403,164 @@ export function runInit(args: string[], cwd: string = process.cwd()): void {
     copyAuthTemplate(platform, cwd);
     appendEnvEntries(join(cwd, ".env.example"), platform);
     printGuidance(platform, siteUrl);
+}
+
+// ── eject ─────────────────────────────────────────────────────────────────
+// Reproduces the generated admin files from the authoritative build artifacts.
+
+const CODEGEN_DIR = join(".astro", "integrations", "astro-sveltia-pages");
+const EJECT_VALUE_FLAGS = new Set(["--app-title", "--sveltia-version"]);
+
+function readEjectFlag(args: string[], name: string): string | undefined {
+    const value = readArgValue(args, name)?.trim();
+
+    return value || undefined;
+}
+
+function invalidEjectFlag(args: string[]): string | undefined {
+    for (let index = 0; index < args.length; index += 1) {
+        const arg = args[index] ?? "";
+
+        if (!arg.startsWith("-")) {
+            continue;
+        }
+
+        const name = arg.includes("=") ? arg.slice(0, arg.indexOf("=")) : arg;
+
+        if (
+            name !== "--force" &&
+            name !== "--dry-run" &&
+            !EJECT_VALUE_FLAGS.has(name)
+        ) {
+            return arg;
+        }
+
+        if (EJECT_VALUE_FLAGS.has(name) && !arg.includes("=")) {
+            const next = args[index + 1];
+
+            if (next === undefined || next.startsWith("-")) {
+                return arg;
+            }
+
+            index += 1;
+        }
+    }
+
+    return undefined;
+}
+
+function readJsonFile<T>(path: string, label: string): T {
+    let raw: string;
+
+    try {
+        raw = readFileSync(path, "utf-8");
+    } catch {
+        fail(`eject 需要 ${label}（${path}）。请先运行 astro build 生成它。`);
+    }
+
+    try {
+        return JSON.parse(raw) as T;
+    } catch {
+        fail(`${label}（${path}）不是有效的 JSON。`);
+    }
+}
+
+/**
+ * Writes editable `public/admin/` files identical to the integration's output.
+ *
+ * The config comes from the codegen `config.json` written by `buildCmsConfig`,
+ * and `index.html` from the same `buildIndexHtml` function using the metadata
+ * written alongside it. No astro.config parsing or guessing is involved, so
+ * the output is byte-for-byte identical to `astro build`.
+ */
+export function runEject(args: string[], cwd: string = process.cwd()): void {
+    const invalid = invalidEjectFlag(args);
+
+    if (invalid) {
+        fail(`unknown eject flag "${invalid}".`);
+    }
+
+    const dryRun = args.includes("--dry-run");
+    const force = args.includes("--force");
+    const codegenDir = join(cwd, CODEGEN_DIR);
+    const config = readJsonFile<Record<string, unknown>>(
+        join(codegenDir, "config.json"),
+        "CMS config",
+    );
+    const metaPath = join(codegenDir, "meta.json");
+    let appTitle = readEjectFlag(args, "--app-title");
+    let sveltiaVersion = readEjectFlag(args, "--sveltia-version");
+
+    if (!appTitle || !sveltiaVersion) {
+        let meta: Partial<AdminFilesMeta> | undefined;
+
+        if (existsSync(metaPath)) {
+            meta = readJsonFile<Partial<AdminFilesMeta>>(metaPath, "admin files meta");
+
+            if (
+                typeof meta.appTitle !== "string" ||
+                typeof meta.sveltiaVersion !== "string"
+            ) {
+                fail(`meta.json（${metaPath}）缺少 appTitle 或 sveltiaVersion。`);
+            }
+        }
+
+        appTitle ??= meta?.appTitle;
+        sveltiaVersion ??= meta?.sveltiaVersion;
+    }
+
+    if (!appTitle || !sveltiaVersion) {
+        fail(
+            "缺少 admin/index.html 的生成参数；请先运行 astro build，" +
+                "或显式传入 --app-title 与 --sveltia-version。",
+        );
+    }
+
+    const targets = [
+        {
+            rel: join("public", ADMIN_DIR, "config.yml"),
+            content: buildConfigYaml(config),
+        },
+        {
+            rel: join("public", ADMIN_DIR, "index.html"),
+            content: buildIndexHtml(appTitle, sveltiaVersion),
+        },
+    ];
+
+    if (dryRun) {
+        console.log(`${LOG_PREFIX} dry-run：以下内容不会写入磁盘。\n`);
+        for (const target of targets) {
+            console.log(`--- ${target.rel} ---\n${target.content}`);
+        }
+        return;
+    }
+
+    const conflicts = targets
+        .filter((target) => existsSync(join(cwd, target.rel)))
+        .map((target) => target.rel);
+
+    if (conflicts.length > 0 && !force) {
+        fail(`目标文件已存在（${conflicts.join(", ")}）；加 --force 覆盖。`);
+    }
+
+    for (const target of targets) {
+        const targetPath = join(cwd, target.rel);
+
+        mkdirSync(dirname(targetPath), { recursive: true });
+        writeFileSync(targetPath, target.content);
+        console.log(`${LOG_PREFIX} 已写入 ${target.rel}。`);
+    }
+
+    console.log(`
+${LOG_PREFIX} 已从集成自动生成退出为手动配置。
+
+下一步（必做）：
+1. 从 astro.config 中移除 sveltia() 集成。
+   否则下次 astro build 会在 astro:build:done 阶段覆盖 public/${ADMIN_DIR}/ 的同名文件。
+2. 按需编辑 public/${ADMIN_DIR}/config.yml 与 public/${ADMIN_DIR}/index.html，并提交到仓库。
+
+恢复自动生成：删除这两个文件，并在 astro.config 中重新加入 sveltia() 即可。
+`);
 }
 
 // ── init:i18n ──────────────────────────────────────────────────────────────
@@ -1121,6 +1295,8 @@ ${LOG_PREFIX} Usage:
                                 [--project-name <name>]
                                 [--commit-author "Name <email>"]
                                 [--force] [--check] [--no-backup] [--postinstall]
+  astro-sveltia-pages eject [--force] [--dry-run]
+                            [--app-title <title>] [--sveltia-version <version>]
   astro-sveltia-pages --help
   astro-sveltia-pages --version
 
@@ -1129,6 +1305,8 @@ Commands:
               This is the default when no command is given.
   init:i18n   Generate (or upgrade) the i18n auto-translation workflow,
               glossary and remap script. Also available as \`init --i18n\`.
+  eject       Write editable public/admin/config.yml and index.html matching
+              the generated output, then remove sveltia() from astro.config.
 
 Flags:
   --help, -h      Print this usage and exit.
@@ -1154,6 +1332,9 @@ Flags:
   --commit-author Fix the git author of translated commits, e.g.
                   "Your Name <you@users.noreply.github.com>".
                   Empty = attribute each run to whoever triggered it.
+  --dry-run       For eject: print the generated files to stdout without writing.
+  --app-title     For eject: override the CMS title (defaults to build metadata).
+  --sveltia-version For eject: override the pinned CMS version (defaults to build metadata).
 `;
 
 /**
@@ -1232,7 +1413,7 @@ function invalidInitFlag(args: string[]): string | undefined {
 function failUnknownCommand(command: string): never {
     console.error(
         `${LOG_PREFIX} Unknown command: ${command}\n` +
-            "      Available commands: init, init:i18n (also `init --i18n`).",
+            "      Available commands: init, init:i18n (also `init --i18n`), eject.",
     );
     console.error(CLI_USAGE);
     process.exit(1);
@@ -1256,6 +1437,11 @@ export function dispatchCli(args: string[], cwd: string = process.cwd()): void {
                 ? args.slice(1)
                 : args.slice(1).filter((arg) => arg !== "--i18n");
         runInitI18n(rest, cwd);
+        return;
+    }
+
+    if (args[0] === "eject") {
+        runEject(args.slice(1), cwd);
         return;
     }
 

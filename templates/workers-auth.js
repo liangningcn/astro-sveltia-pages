@@ -745,8 +745,16 @@ function createAuthHandler(options = {}) {
     const now = options.now ?? (() => Date.now());
     const fetchImpl = options.fetch ?? globalThis.fetch;
     const scope = options.scope ?? DEFAULT_SCOPE;
-    const limit = options.rateLimit === void 0 ? DEFAULT_RATE_LIMIT : options.rateLimit;
-    const limiter = limit === null ? null : createRateLimiter(limit);
+    const rateLimit =
+        options.rateLimit === void 0 ? DEFAULT_RATE_LIMIT : options.rateLimit;
+    const limiter = rateLimit === null ? null : createRateLimiter(rateLimit);
+    const unknownLimiter =
+        rateLimit?.unknownBucketLimit === void 0
+            ? null
+            : createRateLimiter({
+                  limit: rateLimit.unknownBucketLimit,
+                  windowMs: rateLimit.windowMs,
+              });
     return async function handleAuth(context) {
         const request = context.request;
         const url = new URL(request.url);
@@ -765,9 +773,18 @@ function createAuthHandler(options = {}) {
                 { error: "GitHub OAuth credentials not configured" },
                 500,
             );
-        const clientIp = resolvedAdapter.getClientIp(request, context);
-        if (limiter && !limiter.hit(clientIp, now()))
-            return jsonResponse({ error: "Too many requests" }, 429);
+        if (rateLimit && limiter) {
+            const key = rateLimit.keyResolver
+                ? rateLimit.keyResolver(request, context)
+                : resolvedAdapter.getClientIp(request, context);
+            if (
+                !(key === "unknown" && unknownLimiter ? unknownLimiter : limiter).hit(
+                    key,
+                    now(),
+                )
+            )
+                return jsonResponse({ error: "Too many requests" }, 429);
+        }
         const origin = resolvedAdapter.getOrigin(context, url);
         const redirectUri = `${origin}/auth`;
         const code = url.searchParams.get("code");

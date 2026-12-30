@@ -10,6 +10,7 @@ import {
     resolveCollection,
 } from "./config.js";
 import type { FileBackedCollection, FolderCollection } from "./config.js";
+import { LOADER_DOCS_URL, LOADER_ERROR_CODES, loaderError } from "./loader-errors.js";
 import { loadRawCollection } from "./raw-loader.js";
 import { frontmatterFormats, resolveFormat } from "./schema.js";
 import { transformFieldValues } from "./transforms.js";
@@ -128,16 +129,19 @@ function resolveBaseFolder(
         if (locale === undefined) {
             return collection.folder;
         }
-        throw new Error(
-            `[sveltiaLoader] Collection "${collection.name}" uses the "${i18n.structure ?? "single_file"}" i18n structure. ` +
-                `Only the "multiple_folders" structure is supported for locale-based loading.`,
+        throw loaderError(
+            LOADER_ERROR_CODES.UNSUPPORTED_I18N_STRUCTURE,
+            `Collection "${collection.name}" uses the "${i18n.structure ?? "single_file"}" i18n structure.`,
+            'Only the "multiple_folders" structure is supported for locale-based loading. ' +
+                'Switch to "multiple_folders", or omit the locale option to load the root folder.',
         );
     }
 
     if (!locale) {
-        throw new Error(
-            `[sveltiaLoader] Collection "${collection.name}" uses the "multiple_folders" i18n structure. ` +
-                `Pass a locale, e.g. sveltiaLoader("${collection.name}", { locale: "en" }).`,
+        throw loaderError(
+            LOADER_ERROR_CODES.MISSING_LOCALE,
+            `Collection "${collection.name}" uses the "multiple_folders" i18n structure.`,
+            `Pass a locale, e.g. sveltiaLoader("${collection.name}", { locale: "en" }).`,
         );
     }
 
@@ -165,6 +169,56 @@ function loadFileCollection(
     return fileLoader(collection.file, { parser: jsonArrayToKeyedObject }).load(
         wrapContextWithTransforms(context, collection),
     );
+}
+
+const warnedRelationValueFields = new Set<string>();
+
+/**
+ * Sveltia 5 relation fields can store a non-ID `value_field` (e.g. a slug).
+ * The loader currently converts stored strings into `{ collection, id }`, so a
+ * custom `value_field` silently mismatches the target entry ID. Warn once per
+ * field at loader initialization instead of failing obscurely at parse time.
+ */
+function warnCustomRelationValueFields(
+    collection: FolderCollection | FileBackedCollection,
+): void {
+    const visit = (items: readonly unknown[]): void => {
+        for (const item of items) {
+            if (!item || typeof item !== "object") {
+                continue;
+            }
+
+            const field = item as Record<string, unknown>;
+            const valueField = field.value_field;
+
+            if (
+                field.widget === "relation" &&
+                typeof valueField === "string" &&
+                valueField.trim().length > 0 &&
+                valueField !== "id"
+            ) {
+                const key = `${collection.name}:${String(field.name)}:${valueField}`;
+
+                if (!warnedRelationValueFields.has(key)) {
+                    warnedRelationValueFields.add(key);
+                    console.warn(
+                        `[sveltiaLoader] ${LOADER_ERROR_CODES.RELATION_VALUE_FIELD}: ` +
+                            `Collection "${collection.name}" field "${String(field.name)}" uses a custom ` +
+                            `relation value_field "${valueField}". sveltiaLoader assumes relation values ` +
+                            `equal the target entry ID; stored values will be treated as IDs. ` +
+                            `Use the default "id" value_field or adapt your schema/transform. ` +
+                            `Docs: ${LOADER_DOCS_URL}`,
+                    );
+                }
+            }
+
+            if (Array.isArray(field.fields)) {
+                visit(field.fields);
+            }
+        }
+    };
+
+    visit(collection.fields ?? []);
 }
 
 export function sveltiaLoader(
@@ -195,36 +249,54 @@ export function sveltiaLoader(
         }
 
         if (!isSupportedCollection(collection)) {
-            throw new Error(
-                `[sveltiaLoader] Collection "${collection.name}" must have a non-empty "folder" or "file" and a "fields" array.`,
+            const shape = collection as Record<string, unknown>;
+            let detected = `Collection "${collection.name}" must have a non-empty "folder" or "file" and a "fields" array`;
+
+            if (Array.isArray(shape.files)) {
+                detected = `Collection "${collection.name}" uses the "files" collection style (a list of individually configured files)`;
+            } else if (shape.root === true) {
+                detected = `Collection "${collection.name}" uses "root: true" storage (a single root file)`;
+            }
+
+            throw loaderError(
+                LOADER_ERROR_CODES.UNSUPPORTED_COLLECTION_SHAPE,
+                detected,
+                'Split each file into its own "folder" collection (or use Astro\'s built-in file() loader for custom layouts); for "root: true", move entries into a "folder" collection.',
             );
         }
         if (isFileBackedCollection(collection)) {
             if (options?.locale !== undefined) {
-                throw new Error(
-                    `[sveltiaLoader] The "locale" option is not supported for file collections: ` +
+                throw loaderError(
+                    LOADER_ERROR_CODES.LOCALE_ON_FILE_COLLECTION,
+                    `The "locale" option is not supported for file collections: ` +
                         `"${collection.name}" uses "file", which stores all locales in one JSON array.`,
+                    'Remove the "locale" option, or switch to a "multiple_folders" folder collection with one folder per locale.',
                 );
             }
             if (resolveFormat(collection) === "raw") {
-                throw new Error(
-                    `[sveltiaLoader] The "raw" format is not supported for file collections: ` +
-                        `"${collection.name}" uses "file", which stores a JSON array. ` +
-                        `The "raw" format applies to folder collections only.`,
+                throw loaderError(
+                    LOADER_ERROR_CODES.RAW_FORMAT_ON_FILE_COLLECTION,
+                    `The "raw" format is not supported for file collections: ` +
+                        `"${collection.name}" uses "file", which stores a JSON array.`,
+                    'The "raw" format applies to folder collections only; remove "format: raw" or use a folder collection.',
                 );
             }
         } else if (collection.folder.includes("{{locale}}")) {
-            throw new Error(
-                `[sveltiaLoader] Collection "${collection.name}" uses a {{locale}} folder placeholder, which is not supported.`,
+            throw loaderError(
+                LOADER_ERROR_CODES.UNEXPANDED_LOCALE_PLACEHOLDER,
+                `Collection "${collection.name}" uses a {{locale}} folder placeholder, which is not supported.`,
+                'Use the "multiple_folders" i18n structure with a plain folder path and pass { locale } to sveltiaLoader, or create one folder collection per locale.',
             );
         }
         if (resolveFormat(collection) === "json-frontmatter") {
-            throw new Error(
-                `[sveltiaLoader] Collection "${collection.name}" uses the "json-frontmatter" format, which is not supported: ` +
-                    `Astro's built-in parser only recognizes "---" and "+++" delimiters, not "{ }". ` +
-                    `Use a "json" folder collection (one .json file per entry) instead.`,
+            throw loaderError(
+                LOADER_ERROR_CODES.JSON_FRONTMATTER_FORMAT,
+                `Collection "${collection.name}" uses the "json-frontmatter" format, which is not supported: ` +
+                    `Astro's built-in parser only recognizes "---" and "+++" delimiters, not "{ }".`,
+                'Use a "json" folder collection (one .json file per entry), or a "yaml"/"toml" frontmatter format instead.',
             );
         }
+        warnCustomRelationValueFields(collection);
         return { collection, config };
     };
 

@@ -1,9 +1,23 @@
+import type { PlatformContext } from "./adapter.js";
+
 /** Rate limit configuration. */
 export type RateLimitOptions = {
-    /** Requests allowed per window, per client IP. */
+    /** Requests allowed per window, per bucket key. */
     limit: number;
     /** Window length in milliseconds. */
     windowMs: number;
+    /**
+     * Overrides the default bucket key (the platform-resolved client IP).
+     * Useful on platforms without a trusted client IP — e.g. bucket by an
+     * API key, session cookie or a header set by your own edge proxy.
+     */
+    keyResolver?: (request: Request, context: PlatformContext) => string;
+    /**
+     * Stricter, separate limit applied when the bucket key resolves to
+     * `unknown` (e.g. EdgeOne without `request.eo.clientIp`). Defaults to
+     * `limit`, preserving the existing shared-bucket behaviour.
+     */
+    unknownBucketLimit?: number;
 };
 
 /** Default limit: 30 requests per minute per client IP. */
