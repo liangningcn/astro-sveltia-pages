@@ -8,6 +8,14 @@ English documentation: [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
+## 0.7.3
+
+### 修复
+
+- **安全头里带 `Cross-Origin-Opener-Policy` 的站点，GitHub 登录不再中止。** 令牌回传页运行在登录弹窗里，通过 `window.opener` 把令牌交给 CMS 窗口。如果这个响应带有限制性的策略（`same-origin` 或 `same-origin-allow-popups`），浏览器会切断弹窗与 CMS 窗口的联系，令牌发不出去，弹窗一直停留，关闭后登录以 `Authentication aborted` 结束。现在回传页自带 `Cross-Origin-Opener-Policy: unsafe-none`，“只补缺失头”的安全头包装器不会再覆盖它。
+
+---
+
 ## 0.7.2
 
 ### 修复

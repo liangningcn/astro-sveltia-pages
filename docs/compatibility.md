@@ -1,6 +1,6 @@
 # Compatibility matrix
 
-This matrix describes **astro-sveltia-pages 0.7.2**. The workspace baseline is Astro **7.0.0** (declared peer floor) / **7.4.x** (workspace), Sveltia CMS **5.27.1** (pinned), Node **22**, and pnpm **11.10.0**.
+This matrix describes **astro-sveltia-pages 0.7.3**. The workspace baseline is Astro **7.0.0** (declared peer floor) / **7.4.x** (workspace), Sveltia CMS **5.27.1** (pinned), Node **22**, and pnpm **11.10.0**.
 
 Status meanings:
 

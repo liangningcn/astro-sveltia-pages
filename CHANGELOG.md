@@ -10,6 +10,14 @@ section below.
 
 ---
 
+## 0.7.3
+
+### Fixed
+
+- **GitHub sign-in no longer aborts on sites whose security headers include `Cross-Origin-Opener-Policy`.** The token handover page runs inside the sign-in popup and passes the token to the CMS window through `window.opener`. A restrictive policy on that response (`same-origin` or `same-origin-allow-popups`) makes the browser sever the popup from the CMS window, so the token is never posted, the popup stays open and the sign-in ends with `Authentication aborted`. The page now declares `Cross-Origin-Opener-Policy: unsafe-none` itself; a wrapper that adds security headers only when missing leaves it in place.
+
+---
+
 ## 0.7.2
 
 ### Fixed

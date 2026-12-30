@@ -222,6 +222,26 @@ describe.each(PLATFORMS)("createAuthHandler ($name)", ({ adapter, createContext 
         expect(response.headers.get("cache-control")).toBe("no-store");
     });
 
+    it("declares a non-restrictive Cross-Origin-Opener-Policy for the handover popup", async () => {
+        const state = signState(CLIENT_SECRET, NOW);
+        const context = createContext(
+            `https://example.com/auth?code=oauth-code&state=${encodeURIComponent(state)}`,
+            {
+                env: {
+                    SITE_URL: "https://example.com",
+                    CMS_ORIGIN: "https://example.com",
+                },
+            },
+        );
+        const response = await handler(context);
+
+        // `same-origin` / `same-origin-allow-popups` on this response severs
+        // the popup from the CMS window (window.opener becomes null), so the
+        // token never reaches the CMS. A wrapper that adds headers "when
+        // missing" must find the policy already present.
+        expect(response.headers.get("cross-origin-opener-policy")).toBe("unsafe-none");
+    });
+
     it("escapes script-breaking characters (including U+2028/U+2029) in the token", async () => {
         const dangerousToken = 'tok<>&\u2028\u2029"';
         const escapingHandler = createAuthHandler({

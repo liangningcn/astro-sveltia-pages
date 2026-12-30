@@ -1,4 +1,4 @@
-<!-- astro-sveltia-pages i18n template v0.7.2 -->
+<!-- astro-sveltia-pages i18n template v0.7.3 -->
 <!-- ⚠️ 升级 astro-sveltia-pages 后必须重跑 `pnpm exec astro-sveltia-pages init:i18n`； -->
 <!--    只升级依赖不会更新本文件。术语表内容会被保留，不会被覆盖。 -->
 

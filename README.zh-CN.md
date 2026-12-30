@@ -156,7 +156,7 @@ astro build
 
 本包不自行托管 OAuth 端点，而是直接提供真实部署所用的边缘函数。OAuth 逻辑（state 签名、令牌交换、`postMessage` 回传）与平台无关，只有运行时访问器不同，因此同一套实现可在 Cloudflare Pages、Cloudflare Workers、EdgeOne Pages、Vercel、Netlify 与 Deno Deploy 上运行。`init` 命令会复制对应部署平台的模板：可传入 `--platform`，也可省略该参数让 `init` 根据项目自动判定（见[平台自动判定](#平台自动判定)）。Cloudflare Pages、Cloudflare Workers 与 EdgeOne 共用同一个运行时适配器。
 
-> **安全说明：** 自 0.3.0 起，GitHub 令牌**仅**回传至配置的 `CMS_ORIGIN`（`https`，本地开发可为 `http://localhost`）—— 绝不会回传至 `"*"`。打开认证弹窗的攻击页面无法接收该令牌。接收方 CMS 仍须校验 `event.origin === CMS_ORIGIN`。`CMS_ORIGIN` 为**必填**项；缺失或无效时认证端点返回 `500`。自 0.7.2 起，令牌回传页自带放行其内联脚本的 `Content-Security-Policy`，“只补缺失头”的安全头包装器（例如补 `default-src 'none'`）不会再导致登录失败。
+> **安全说明：** 自 0.3.0 起，GitHub 令牌**仅**回传至配置的 `CMS_ORIGIN`（`https`，本地开发可为 `http://localhost`）—— 绝不会回传至 `"*"`。打开认证弹窗的攻击页面无法接收该令牌。接收方 CMS 仍须校验 `event.origin === CMS_ORIGIN`。`CMS_ORIGIN` 为**必填**项；缺失或无效时认证端点返回 `500`。自 0.7.2 起，令牌回传页自带放行其内联脚本的 `Content-Security-Policy`，“只补缺失头”的安全头包装器（例如补 `default-src 'none'`）不会再导致登录失败。自 0.7.3 起，回传页还自带 `Cross-Origin-Opener-Policy: unsafe-none`：该响应若带限制性策略，弹窗会与 CMS 窗口失去联系，出现同样的登录中止。
 
 #### Cloudflare Pages
 

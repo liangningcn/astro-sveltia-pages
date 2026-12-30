@@ -73,11 +73,26 @@ const SUCCESS_PAGE_CSP = [
     "form-action 'none'",
 ].join("; ");
 
+/**
+ * Cross-Origin-Opener-Policy of the token handover page.
+ *
+ * The page runs inside the sign-in popup and hands the token over through
+ * `window.opener.postMessage()`. A restrictive policy on this very response
+ * (`same-origin` or `same-origin-allow-popups`) makes the browser sever the
+ * popup from the CMS window, so `window.opener` is `null` there: the token is
+ * never posted, the popup does not close and the sign-in ends with
+ * "Authentication aborted". Sites often wrap this handler to add security
+ * headers "only when missing", so the page declares the non-restrictive
+ * policy itself and such a wrapper cannot replace it.
+ */
+const SUCCESS_PAGE_COOP = "unsafe-none";
+
 function htmlResponse(html: string): Response {
     return new Response(html, {
         headers: {
             "Content-Type": "text/html; charset=utf-8",
             "Content-Security-Policy": SUCCESS_PAGE_CSP,
+            "Cross-Origin-Opener-Policy": SUCCESS_PAGE_COOP,
             ...NO_STORE_HEADERS,
         },
     });
